@@ -1,9 +1,9 @@
 //! Queue and playback. Runs without a window, so music continues when the interface is closed.
-use euterpe_core::{db::Db, engine::*, innertube::Client, model::Track, now_ms, stream::*, taste, titles, twin};
-use parking_lot::{Mutex, ReentrantMutex};
+use euterpe_core::{db::Db, engine::*, files::{self, Place}, innertube::Client, model::Track, now_ms, stream::*, taste, titles, twin};
+use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc}, time::Duration};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc}, time::Duration};
 
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 /// Tells whether the window that can hold the official player exists.
@@ -66,7 +66,8 @@ enum Sleep { At(i64), Track, /// After the queue entry with this number.
 pub struct Player {
     pub engine: Engine, client: Arc<Client>, db: Arc<Db>, cache: PathBuf, emit: Emit, seen: Seen, i: Mutex<Inner>, token: AtomicU64, trying: AtomicU64, side: Mutex<Option<Engine>>, agent: ureq::Agent, seeing: AtomicBool, timing: AtomicBool, /// Held while a command changes what plays, so two of them never mix. Taken before `i`, never while waiting for the network.
     turn: ReentrantMutex<()>,
-    pub settings: Mutex<Settings>,
+    pub settings: Mutex<Settings>, /// Songs whose sound lies on this device as a file of the person's own.
+    places: RwLock<HashMap<String, Place>>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -93,7 +94,7 @@ impl Player {
         if let Some((list, at, repeat, pos)) = db.kv("queue").and_then(|s| serde_json::from_str::<(Vec<Entry>, usize, Repeat, u64)>(&s).ok()) {
             i.key = list.iter().map(|e| e.key).max().unwrap_or(0); i.at = at.min(list.len().saturating_sub(1)); i.list = list; i.repeat = repeat; i.paused_at = Some(pos); i.kept = db.kv("part").and_then(|s| serde_json::from_str(&s).ok()); if let Some((on, order)) = db.kv("mixed").and_then(|s| serde_json::from_str::<(bool, Vec<u64>)>(&s).ok()) { i.shuffle = on; i.key = order.iter().copied().max().unwrap_or(0).max(i.key); i.order = order; } if let Some(s) = db.kv("woven") { let mut p = s.split(' '); i.woven = p.next().and_then(|x| x.parse().ok()); i.since = p.next().and_then(|x| x.parse().ok()).unwrap_or(0); }
         }
-        let p = Arc::new(Self { engine: Engine::start(), client, db, cache, emit, seen, i: Mutex::new(i), token: AtomicU64::new(1), trying: AtomicU64::new(0), side: Mutex::new(None), agent: euterpe_core::innertube::agent(), seeing: AtomicBool::new(false), timing: AtomicBool::new(false), turn: ReentrantMutex::new(()), settings: Mutex::new(settings) });
+        let places = db.places().unwrap_or_default(); let p = Arc::new(Self { places: RwLock::new(places), engine: Engine::start(), client, db, cache, emit, seen, i: Mutex::new(i), token: AtomicU64::new(1), trying: AtomicU64::new(0), side: Mutex::new(None), agent: euterpe_core::innertube::agent(), seeing: AtomicBool::new(false), timing: AtomicBool::new(false), turn: ReentrantMutex::new(()), settings: Mutex::new(settings) });
         p.apply();
         let me = p.clone(); std::thread::Builder::new().name("player".into()).stack_size(512 << 10).spawn(move || me.run()).expect("thread");
         p
@@ -178,7 +179,7 @@ impl Player {
         self.tell(); Ok(())
     }
     /// True length in ms: from the opened file when there was one, otherwise as listed.
-    fn whole(&self, t: &Track) -> u64 { self.db.kv(&format!("a:{}", t.id)).and_then(|s| serde_json::from_str::<(u64, f32)>(&s).ok()).map(|x| x.0).filter(|d| *d > 0).unwrap_or(t.dur as u64 * 1000) }
+    fn whole(&self, t: &Track) -> u64 { if let Some(d) = self.places.read().get(&t.id).map(|p| p.dur_ms).filter(|d| *d > 0) { return d; } self.db.kv(&format!("a:{}", t.id)).and_then(|s| serde_json::from_str::<(u64, f32)>(&s).ok()).map(|x| x.0).filter(|d| *d > 0).unwrap_or(t.dur as u64 * 1000) }
     /// The part of a song that will be heard. A run of refrains uses the refrain, everything else the person's own marks.
     fn part(&self, t: &Track, medley: bool) -> (u64, u64) {
         let d = self.whole(t); if medley { if let Some(s) = self.db.score(&t.id).filter(|s| s.hook_len > 4000) { let to = (s.hook_ms as u64 + s.hook_len.min(32_000) as u64).min(d); return ((s.hook_ms as u64).min(to), to); } return ((d / 3).min(d), (d / 3 + 25_000).min(d)); }
@@ -259,8 +260,8 @@ impl Player {
     }
     /// What plays here and what comes after it, for another device to go on with.
     pub fn share(&self) -> Option<Value> {
-        let t = self.position(); let speed = self.pace(); let i = self.i.lock(); if i.list.get(i.at).is_none() { return None; }
-        let l: Vec<Value> = i.list.iter().skip(i.at).take(120).map(|e| json!({"track": e.track, "auto": e.auto})).collect(); Some(json!({"list": l, "pos": t["pos"], "dur": t["dur"], "speed": speed, "woven": i.woven.is_some()}))
+        let t = self.position(); let speed = self.pace(); let i = self.i.lock(); if i.list.get(i.at).is_none_or(|e| files::own(&e.track.id)) { return None; }
+        let l: Vec<Value> = i.list.iter().skip(i.at).filter(|e| !files::own(&e.track.id)).take(120).map(|e| json!({"track": e.track, "auto": e.auto})).collect(); Some(json!({"list": l, "pos": t["pos"], "dur": t["dur"], "speed": speed, "woven": i.woven.is_some()}))
     }
     /// Go on with what another device was playing.
     pub fn take_over(self: &Arc<Self>, v: &Value, pos: u64) -> bool {
@@ -303,7 +304,7 @@ impl Player {
     /// A place in a song by name: where it ends, where its refrain begins, or where it starts.
     pub fn spot(&self, t: &Track, to: &str) -> Option<u64> { let (a, b) = self.part(t, false); match to { "start" => Some(a), "hook" => self.db.score(&t.id).map(|s| (s.hook_ms as u64).clamp(a, b)), _ => Some(b) } }
     /// Liked songs whose file is on this device, in no particular order.
-    pub fn local(&self) -> Vec<Track> { use rand::seq::SliceRandom; let mut l = self.db.liked().unwrap_or_default(); l.retain(|t| taste::is_song(t) && self.cache.join(format!("{}.m4a", t.id)).exists()); l.shuffle(&mut rand::rng()); l }
+    pub fn local(&self) -> Vec<Track> { use rand::seq::SliceRandom; let mut l = self.db.liked().unwrap_or_default(); l.retain(|t| taste::is_song(t) && (self.filed(&t.id) || self.cache.join(format!("{}.m4a", t.id)).exists())); l.shuffle(&mut rand::rng()); l }
     pub fn shift(self: &Arc<Self>, key: u64, to: usize) {
         let _turn = self.turn.lock();
         { let mut i = self.i.lock(); let Some(k) = i.list.iter().position(|e| e.key == key) else { return }; self.mark(&mut i); let now = i.list.get(i.at).map(|e| e.key);
@@ -383,7 +384,12 @@ impl Player {
     fn score_of(&self, id: &str, buf: Arc<Buffer>, wants: &dyn Fn(&Arc<Buffer>) -> bool) -> Option<euterpe_core::score::Score> {
         if let Some(s) = self.db.score(id) { return Some(s); }
         while buf.loaded() < 1.0 { if buf.lost() || !wants(&buf) { return None; } std::thread::sleep(Duration::from_millis(60)); }
-        let (s, e) = euterpe_core::score::analyse(buf).ok()?; let _ = self.db.set_score(id, &s); let _ = self.db.set_ear(id, &e); Some(s)
+        let (s, e, g) = euterpe_core::score::weigh(buf.clone()).ok()?; let _ = self.db.set_score(id, &s); let _ = self.db.set_ear(id, &e); if buf.own { self.weighed(id, g); } Some(s)
+    }
+    /// The level of a file is known now: written down, and followed at once when it is playing.
+    fn weighed(&self, id: &str, g: f32) {
+        let was = { let mut l = self.places.write(); let Some(p) = l.get_mut(id).filter(|p| p.gain.is_none()) else { return }; p.gain = Some(g); let _ = self.db.set_gain(&p.path, g); 4.0 }; if !self.settings.lock().normalise { return; }
+        let mut i = self.i.lock(); if !i.list.get(i.at).is_some_and(|e| e.track.id == id) { return; } if let Some(c) = i.cur.clone().filter(|c| c.buf.own) { let g = c.gain_db + g - was; i.cur = Some(Arc::new(Source { token: c.token, buf: c.buf.clone(), dur_ms: c.dur_ms, gain_db: g })); self.engine.gain(g); }
     }
     pub fn folder(&self) -> PathBuf { self.cache.clone() }
     /// A song is being opened or fetched ahead.
@@ -465,8 +471,19 @@ impl Player {
         if h >= 5000 || f >= 0.5 { let _ = self.db.played(&t, now_ms(), f); }
         let mut i = self.i.lock(); i.session.push((t, f)); if i.session.len() > 60 { i.session.remove(0); }
     }
+    /// The person's own file of a song.
+    pub fn file_of(&self, id: &str) -> Option<Place> { self.places.read().get(id).cloned() }
+    fn filed(&self, id: &str) -> bool { self.places.read().contains_key(id) }
+    /// The folders were read again, or files were opened.
+    pub fn replaced(&self) { if let Ok(p) = self.db.places() { *self.places.write() = p; } }
     fn open(&self, t: &Track, token: u64) -> anyhow::Result<Arc<Source>> {
         let norm = |g: f32| if self.settings.lock().normalise { g } else { 0.0 };
+        if let Some(p) = self.file_of(&t.id) { match Buffer::file(&p.path) {
+            // As long as a file has not been measured it is taken to be as loud as most releases are.
+            Ok(buf) => return Ok(Arc::new(Source { token, buf, dur_ms: if p.dur_ms > 0 { p.dur_ms } else { t.dur as u64 * 1000 }, gain_db: norm(p.gain.unwrap_or(4.0)) - self.own(&t.id).gain })),
+            // Moved, or on a drive that is not there. A song of the catalogue still plays from there.
+            Err(e) => { euterpe_core::log(&format!("file: {e}")); self.places.write().remove(&t.id); } } }
+        if files::own(&t.id) { anyhow::bail!("gone"); }
         let path = self.cache.join(format!("{}.m4a", t.id)); let k = format!("a:{}", t.id);
         if let Some((d, g)) = self.db.kv(&k).and_then(|s| serde_json::from_str::<(u64, f32)>(&s).ok()) { if let Some(buf) = cached(&path) { return Ok(Arc::new(Source { token, buf, dur_ms: d, gain_db: norm(g) - self.own(&t.id).gain })); } }
         let a = self.client.audio(&t.id)?;
@@ -474,10 +491,10 @@ impl Player {
         let room = self.settings.lock().cache_mb << 20; trim_cache(&self.cache, room);
         Ok(Arc::new(Source { token, buf: Buffer::fetch(self.agent.clone(), a.url, a.len, Some(path)), dur_ms: a.dur_ms, gain_db: norm(a.loudness_db) - self.own(&t.id).gain }))
     }
-    /// The official player is used when asked for, and for half a day after the service has cut direct audio short.
+    /// The official player is used when asked for, and for a while after the service has cut direct audio short.
     fn official(&self) -> bool { self.settings.lock().official || self.db.kv("direct_off").and_then(|s| s.parse::<i64>().ok()).is_some_and(|t| now_ms() < t) }
     /// This song would go to the official player.
-    fn framed(&self, id: &str) -> bool { self.official() && (self.settings.lock().official || !self.cache.join(format!("{id}.m4a")).exists()) }
+    fn framed(&self, id: &str) -> bool { !files::own(id) && !self.filed(id) && self.official() && (self.settings.lock().official || !self.cache.join(format!("{id}.m4a")).exists()) }
     /// A refusal is forgotten after two days, so one bad answer does not shut a song out for long.
     fn known(&self, id: &str) -> Option<Stand> { self.db.kv(&format!("em:{id}")).and_then(|s| serde_json::from_str::<Stand>(&s).ok()).filter(|s| now_ms() - s.at < if s.list.is_empty() { 2 } else { 30 } * 86_400_000) }
     fn note(&self, id: &str, looked: bool, list: Vec<Track>) { let _ = self.db.set_kv(&format!("em:{id}"), &serde_json::to_string(&Stand { at: now_ms(), looked, list }).unwrap_or_default()); }
@@ -521,14 +538,16 @@ impl Player {
     /// A song that cannot be decoded gets one more try, from a fresh copy.
     fn mend(&self) -> bool {
         let id = { let mut i = self.i.lock(); let Some((k, id)) = i.list.get(i.at).map(|e| (e.key, e.track.id.clone())) else { return false }; if i.mended == Some(k) { return false; } i.mended = Some(k); id };
+        // A file of the person's own is left as it is, and the song comes from the catalogue instead, if it is there.
+        if self.places.write().remove(&id).is_some() { return !files::own(&id); }
         let _ = std::fs::remove_file(self.cache.join(format!("{id}.m4a"))); true
     }
     /// A song's address may be asked for again twice. After that something on the way does not let it through.
     fn renew(&self) -> bool { let mut i = self.i.lock(); let Some(k) = i.list.get(i.at).map(|e| e.key) else { return false }; if i.renewed.0 != k { i.renewed = (k, 0); } i.renewed.1 += 1; i.renewed.1 <= 2 }
     /// Hand the current song to the official player. It has to be in sight: without a window the song waits, and the state says so.
     fn frame(self: &Arc<Self>, pos: u64, why: Option<String>) {
-        let Some(t) = self.current() else { return };
-        let shown = if (self.seen)() { match self.known(&t.id) { Some(s) if s.list.is_empty() => return if s.looked { self.pass(pos) } else { self.find(t, pos) }, Some(s) => Some(s.list[0].clone()).filter(|x| x.id != t.id), None => None } }
+        let Some(t) = self.current() else { return }; if files::own(&t.id) { return self.pass(pos, "file"); }
+        let shown = if (self.seen)() { match self.known(&t.id) { Some(s) if s.list.is_empty() => return if s.looked { self.pass(pos, "no_embed") } else { self.find(t, pos) }, Some(s) => Some(s.list[0].clone()).filter(|x| x.id != t.id), None => None } }
             else {
                 // Nobody can see it. The next song that needs no window takes its turn; this one is not marked and stays where it is.
                 let l: Vec<(usize, String)> = { let i = self.i.lock(); self.ahead(&i).into_iter().map(|k| (k, i.list[k].track.id.clone())).collect() }; let go = l.iter().find(|x| !self.framed(&x.1)).map(|x| x.0);
@@ -546,16 +565,16 @@ impl Player {
             if me.client.embeddable(&t.id).is_ok_and(|x| x) { euterpe_core::log(&format!("official player: {} refused, although its owner allows it", t.id)); }
             let r = twin::seek(&me.client, &t); if let Ok(l) = &r { me.note(&t.id, true, l.clone()); }
             { let i = me.i.lock(); if i.want != want || !i.loading { return; } }
-            match r { Ok(_) => me.frame(pos, None), Err(e) if e.to_string() == "offline" => { { let mut i = me.i.lock(); i.loading = false; i.paused_at = Some(pos); i.error = Some("offline".into()); } me.tell(); } Err(_) => me.pass(pos) }
+            match r { Ok(_) => me.frame(pos, None), Err(e) if e.to_string() == "offline" => { { let mut i = me.i.lock(); i.loading = false; i.paused_at = Some(pos); i.error = Some("offline".into()); } me.tell(); } Err(_) => me.pass(pos, "no_embed") }
         });
     }
     /// Nobody may play this song here: on to the next one that has a chance. Five in a row end it, unless a later song is known to play.
-    fn pass(self: &Arc<Self>, pos: u64) {
+    fn pass(self: &Arc<Self>, pos: u64, why: &str) {
         let l: Vec<(usize, String)> = { let i = self.i.lock(); self.ahead(&i).into_iter().map(|k| (k, i.list[k].track.id.clone())).collect() };
-        let sure = l.iter().any(|(_, id)| !self.framed(id) || self.known(id).is_some_and(|s| !s.list.is_empty())); let go = l.iter().find(|x| !self.dead(&x.1)).map(|x| x.0);
-        let (go, over) = { let mut i = self.i.lock(); i.loading = false; i.embed = false; i.stand = None; i.embed_pos.2 = false; i.noted = i.want; i.paused_at = Some(pos); i.error = Some("no_embed".into());
+        let sure = l.iter().any(|(_, id)| (!files::own(id) && !self.framed(id)) || (files::own(id) && self.filed(id) && why != "file") || self.known(id).is_some_and(|s| !s.list.is_empty())); let go = l.iter().find(|x| !self.dead(&x.1)).map(|x| x.0);
+        let (go, over) = { let mut i = self.i.lock(); i.loading = false; i.embed = false; i.stand = None; i.embed_pos.2 = false; i.noted = i.want; i.paused_at = Some(pos); i.error = Some(why.into());
             let more = l.is_empty() && i.repeat != Repeat::One; if !sure { i.misses += 1; } let stop = !i.on || i.misses > 4 || (go.is_none() && !more); if stop { i.misses = 0; } (go.filter(|_| !stop), stop) };
-        if let Some(t) = self.current() { (self.emit)("passed", view(&t)); } self.tell();
+        if let Some(t) = self.current() { let mut v = view(&t); v["why"] = json!(why); (self.emit)("passed", v); } self.tell();
         if over { return self.save(); } match go { Some(n) => { let _turn = self.turn.lock(); { let mut i = self.i.lock(); if n >= i.list.len() { return; } i.at = n; } self.load(0, true) } None => { let me = self.clone(); std::thread::spawn(move || me.extend(true)); } }
     }
     /// Find out ahead of time what the official player may play next, so there is no wait between songs.
@@ -603,7 +622,7 @@ impl Player {
         if loss.is_some() && !self.renew() { self.i.lock().on = true; return self.frame(pos, Some("cut".into())); }
         if loss.is_some() || self.mend() { let _turn = self.turn.lock(); let h = self.i.lock().carry + self.engine.heard(); self.load(pos.max(1), true); self.i.lock().carry = h; } else { self.i.lock().on = true; self.frame(pos, Some("unplayable".into())); }
     }
-    fn cut(self: &Arc<Self>, pos: u64) { let _ = self.db.set_kv("direct_off", &(now_ms() + 12 * 3_600_000).to_string()); { let mut i = self.i.lock(); if !i.loading { i.carry += self.engine.heard(); i.on = self.engine.is_playing() || i.cur.as_ref().is_some_and(|c| c.buf.lost()); } i.next = None; i.aim = None; } self.engine.stop(); self.frame(pos, Some("cut".into())) }
+    fn cut(self: &Arc<Self>, pos: u64) { let last = self.db.kv("direct_row").and_then(|s| serde_json::from_str(&s).ok()); let row = euterpe_core::innertube::rest(last, now_ms()); let _ = self.db.set_kv("direct_off", &row.1.to_string()); let _ = self.db.set_kv("direct_row", &serde_json::to_string(&row).unwrap_or_default()); { let mut i = self.i.lock(); if !i.loading { i.carry += self.engine.heard(); i.on = self.engine.is_playing() || i.cur.as_ref().is_some_and(|c| c.buf.lost()); } i.next = None; i.aim = None; } self.engine.stop(); self.frame(pos, Some("cut".into())) }
     fn idle(self: &Arc<Self>) { if self.rest() { return; } let turn = self.turn.lock(); let n = { let i = self.i.lock(); if i.loading || i.paused_at.is_some() { return; } self.next_index(&i) }; match n { Some(n) => { self.i.lock().at = n; self.load(0, true) } None => { drop(turn); let me = self.clone(); std::thread::spawn(move || me.extend(true)); } } }
     pub fn framed_now(&self) -> bool { self.i.lock().embed }
     /// Songs that came without a length get one, so the clock times are right.
@@ -611,7 +630,7 @@ impl Player {
         if self.timing.swap(true, Relaxed) { return; } let me = self.clone();
         std::thread::spawn(move || {
             for _ in 0..12 {
-                let l: Vec<Track> = { let i = me.i.lock(); i.list.iter().skip(i.at).take(30).map(|e| &e.track).filter(|t| t.dur == 0).cloned().collect() }; let Some(t) = l.into_iter().find(|t| me.whole(t) == 0) else { break }; me.client.turn();
+                let l: Vec<Track> = { let i = me.i.lock(); i.list.iter().skip(i.at).take(30).map(|e| &e.track).filter(|t| t.dur == 0 && !files::own(&t.id)).cloned().collect() }; let Some(t) = l.into_iter().find(|t| me.whole(t) == 0) else { break }; me.client.turn();
                 let Ok(l) = me.client.radio(&t.id) else { break }; let _ = me.db.set_near(&t.id, &l); let Some(d) = l.iter().find(|x| x.id == t.id).map(|x| x.dur).filter(|d| *d > 0) else { break };
                 { let mut i = me.i.lock(); for e in &mut i.list { if e.track.id == t.id { e.track.dur = d; } } i.rev += 1; } let _ = me.db.put(&[Track { dur: d, ..t }]); me.tell();
             }
@@ -621,21 +640,27 @@ impl Player {
     /// Resolve the next track ahead of time so it starts without a gap.
     pub fn prepare(self: &Arc<Self>) {
         // What is lined up but no longer comes next has to go now, not after the service has answered.
-        let framed = self.official(); { let mut i = self.i.lock(); let n = self.next_index(&i).and_then(|n| i.list.get(n)).map(|e| (e.key, e.track.id.clone()));
+        let after = { let i = self.i.lock(); self.next_index(&i).and_then(|n| i.list.get(n)).map(|e| e.track.id.clone()) }; let framed = after.is_some_and(|id| self.framed(&id)); { let mut i = self.i.lock(); let n = self.next_index(&i).and_then(|n| i.list.get(n)).map(|e| (e.key, e.track.id.clone()));
             if i.next.as_ref().is_some_and(|x| (framed || n.as_ref().is_none_or(|n| n.0 != x.key || n.1 != x.id)) && self.engine.token() != x.token) { i.next = None; self.engine.set_next(None); } }
         let me = self.clone();
         std::thread::spawn(move || {
-            me.weave(); me.extend(false); if me.official() { return me.foresee(); }
+            me.weave(); me.extend(false); if me.official() { me.foresee(); let id = { let i = me.i.lock(); me.next_index(&i).and_then(|n| i.list.get(n)).map(|e| e.track.id.clone()) }; if id.is_none_or(|id| me.framed(&id)) { return; } }
             let (e, medley) = { let mut i = me.i.lock(); if i.loading || i.embed || i.paused_at.is_some() { return; }
                 let Some(e) = me.next_index(&i).and_then(|n| i.list.get(n)).cloned() else { i.next = None; me.engine.set_next(None); return };
                 // Two quick changes to the queue ask for the same song only once.
                 let job = (e.key, i.medley); if i.next.as_ref().is_some_and(|n| n.key == e.key && n.id == e.track.id) || i.getting == Some(job) { return; } i.next = None; i.getting = Some(job); me.engine.set_next(None); (e, job.1) };
             let wanted = || { let i = me.i.lock(); i.getting == Some((e.key, medley)) && i.medley == medley && !i.loading && !i.embed && me.next_index(&i).and_then(|n| i.list.get(n)).is_some_and(|x| x.key == e.key && x.track.id == e.track.id) };
             let token = me.token.fetch_add(1, Relaxed) + 1;
-            let got = (|| { let s = me.open(&e.track, token).ok()?; if medley { let _ = me.score_of(&e.track.id, s.buf.clone(), &|_| wanted()); } if !wanted() { return None; } let (a, b) = me.part(&e.track, medley); let d = s.deck(a).ok()?; Some((s, d, Some(b).filter(|b| *b > a && *b < me.whole(&e.track)))) })();
+            let got = (|| { let s = me.open(&e.track, token).ok()?; if medley || (s.buf.own && me.file_of(&e.track.id).is_some_and(|p| p.gain.is_none())) { let _ = me.score_of(&e.track.id, s.buf.clone(), &|_| wanted()); } if !wanted() { return None; } let s = if s.buf.own { me.open(&e.track, token).ok()? } else { s }; let (a, b) = me.part(&e.track, medley); let d = s.deck(a).ok()?; Some((s, d, Some(b).filter(|b| *b > a && *b < me.whole(&e.track)))) })();
             let ok = wanted(); let mut i = me.i.lock(); if i.getting == Some((e.key, medley)) { i.getting = None; } else { return; }
             if let Some((src, d, stop)) = got.filter(|_| ok && !i.loading) { i.next = Some(Next { key: e.key, id: e.track.id.clone(), token, src, stop }); me.engine.set_next(Some(d)); }
         });
+    }
+    /// What sits near a song. One that is only a file here is looked up by its name first.
+    fn near(&self, t: &Track) -> anyhow::Result<Vec<Track>> {
+        if !files::own(&t.id) { return self.client.radio(&t.id); }
+        let k = format!("as:{}", t.id); let id = match self.db.kv(&k) { Some(i) => i, None => { let i = euterpe_core::import::resolve(&self.client, &t.title, &t.artist).filter(|x| x.1 >= 0.72 && !t.artist.is_empty()).map(|x| x.0.id).unwrap_or_default(); if self.client.resting().is_none() { let _ = self.db.set_kv(&k, &i); } i } };
+        if id.is_empty() { anyhow::bail!("local"); } self.client.radio(&id)
     }
     /// Woven songs that are still to come leave an own list, so that they can be placed anew.
     fn unweave(i: &mut Inner) { if i.woven.is_none() { return; } let (at, Some(last)) = (i.at, i.list.iter().rposition(|e| !e.auto)) else { return }; let mut k = 0; i.list.retain(|e| { k += 1; k <= at + 1 || k > last || !e.auto }); }
@@ -647,16 +672,17 @@ impl Player {
             // Songs asked for one by one keep the place they were given.
             let own: Vec<bool> = i.list.iter().map(|e| !e.auto && e.asked == 0).collect(); let l = taste::gaps(&own, from, i.at, every, every * 2 + 1, had); if l.is_empty() { return; } i.weaving = true;
             (l.into_iter().map(|n| (i.list[n - 1].key, i.list[n].key, i.list[n - 1].track.clone())).collect::<Vec<_>>(), i.list.iter().map(|e| e.track.id.clone()).collect::<HashSet<_>>(), i.list.iter().map(|e| taste::song_key(&e.track)).collect::<HashSet<_>>(), i.session.clone(), i.born, i.weft) };
-        let (mut ids, mut names, mut any) = (ids, names, false); let week = now_ms() - 7 * 86_400_000;
+        let (mut ids, mut names, mut any, mut moved) = (ids, names, false, false); let week = now_ms() - 7 * 86_400_000;
         for (a, b, seed) in spots {
-            let Ok(r) = self.client.radio(&seed.id) else { break }; let _ = self.db.set_near(&seed.id, &r); let (Ok(n), Ok(sig)) = (self.db.near(), self.db.signals()) else { break };
+            let Ok(r) = self.near(&seed) else { break }; let _ = self.db.set_near(&seed.id, &r); let (Ok(n), Ok(sig)) = (self.db.near(), self.db.signals()) else { break };
             // Something the person has not saved and has not heard lately: the rest of the list is their own already.
             let Some(t) = taste::queue(&r, &n, &sig, &sess, s.explore.max(0.4), &ids).into_iter().find(|t| !names.contains(&taste::song_key(t)) && sig.get(&t.id).is_none_or(|x| x.liked.is_none() && x.last < week)) else { continue };
             let _ = self.db.put(std::slice::from_ref(&t)); ids.insert(t.id.clone()); names.insert(taste::song_key(&t));
-            let mut i = self.i.lock(); if i.born != born || i.weft != turn || i.until.is_some() || i.medley { break; } let Some(k) = i.list.iter().position(|e| e.key == a) else { continue }; if k <= i.at && k + 1 <= i.at { continue; } if i.list.get(k + 1).is_none_or(|e| e.key != b) { continue; }
+            let mut i = self.i.lock(); if i.born != born || i.weft != turn || i.until.is_some() || i.medley { break; } // The list was mixed or rearranged meanwhile: the place is gone, and new ones are looked for afterwards.
+            let Some(k) = i.list.iter().position(|e| e.key == a) else { moved = true; continue }; if k < i.at { continue; } if i.list.get(k + 1).is_none_or(|e| e.key != b) { moved = true; continue; }
             let e = Self::entries(&mut i, vec![t], true); i.list.splice(k + 1..k + 1, e); i.rev += 1; any = true;
         }
-        let again = { let mut i = self.i.lock(); i.weaving = false; i.weft != turn || i.born != born }; if any { self.tell(); } if again { self.weave(); }
+        let again = { let mut i = self.i.lock(); i.weaving = false; moved || i.weft != turn || i.born != born }; if any { self.tell(); } if again { self.weave(); }
     }
     /// The setting changed: songs still to come are placed by the new measure.
     pub fn reweave(self: &Arc<Self>) { { let mut i = self.i.lock(); if i.woven.is_none() { return; } i.since = Self::since(&i).saturating_sub(1); Self::unweave(&mut i); i.weft += 1; i.woven = i.list.get(i.at).map(|e| e.key); i.rev += 1; } self.tell(); self.prepare(); }
@@ -667,7 +693,7 @@ impl Player {
         let done = { let mut i = self.i.lock(); if i.until.is_some() { if play { i.until = None; } true } else { false } }; if done { if play { end(); } return; }
         let (seed, mine, have, born) = { let mut i = self.i.lock(); if i.extending { if play { i.eager = Some(i.want); } return; } let Some(seed) = i.list.get(i.at).map(|e| e.track.clone()) else { return }; if !play && (i.list.len() - i.at > 6 || i.repeat != Repeat::Off) { return; } i.extending = true; (seed, play.then_some(i.want), i.list.iter().map(|e| e.track.id.clone()).collect::<HashSet<_>>(), i.born) }; let names: HashSet<String> = { let i = self.i.lock(); i.list.iter().rev().take(40).map(|e| taste::song_key(&e.track)).collect() };
         let s = self.settings.lock().clone();
-        let more = if s.autoplay { self.client.radio(&seed.id).ok() } else { None };
+        let more = if s.autoplay { self.near(&seed).ok() } else { None };
         let mut ok = false;
         // Nobody answers and the queue has run out: what is on this device goes on.
         if s.autoplay && play && more.is_none() {

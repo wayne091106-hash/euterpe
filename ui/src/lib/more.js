@@ -133,6 +133,14 @@ const W = {
   land_start: ['開始播', '开始播', 'Song starts', '始まる'],
   dur_h0: ['{0} 小時', '{0} 小时', '{0} h', '{0}時間'], all_n: ['全部 {0} 首', '全部 {0} 首', 'All {0} songs', '全{0}曲'], rest_n: ['還有 {0} 個', '还有 {0} 个', '{0} more', 'ほか{0}件'], list_find: ['在這裡面找', '在这里面找', 'Find in this list', 'リスト内を検索'], ord_own: ['自己排的', '自己排的', 'My order', '自分の順'], ord_as: ['原本順序', '原本顺序', 'Original order', '元の順'],
   gone_page: ['這一頁現在打不開', '这一页现在打不开', 'This page can’t be opened right now', 'このページは今開けません'], cleared: ['已清空', '已清空', 'Cleared', '空にしました'], cleared_go: ['已清空，之後自動接類似的歌', '已清空，之后自动接类似的歌', 'Cleared. Similar songs will follow.', '空にしました。似た曲が続きます。'],
+  files: ['這台電腦', '这台电脑', 'My files', 'この PC'], sort_album: ['專輯', '专辑', 'Album', 'アルバム'], fl_dirs: ['資料夾', '文件夹', 'Folders', 'フォルダ'], fl_all: ['全部', '全部', 'All', 'すべて'],
+  fl_add: ['加入資料夾', '添加文件夹', 'Add a folder', 'フォルダを追加'], fl_file: ['開啟檔案', '打开文件', 'Open files', 'ファイルを開く'], fl_drop: ['移除資料夾', '移除文件夹', 'Remove a folder', 'フォルダを外す'], fl_again: ['重新讀取', '重新读取', 'Read again', '読み込み直す'],
+  fl_sub: ['MP3、FLAC、WAV、AAC、ALAC、OGG、Opus 都能放，檔案留在原來的位置。也可以把檔案或資料夾直接拖進視窗。', 'MP3、FLAC、WAV、AAC、ALAC、OGG、Opus 都能放，文件留在原来的位置。也可以把文件或文件夹直接拖进窗口。', 'Plays MP3, FLAC, WAV, AAC, ALAC, OGG and Opus. Files stay where they are. You can also drop files or a folder on the window.', 'MP3、FLAC、WAV、AAC、ALAC、OGG、Opusを再生できます。ファイルは元の場所のままです。ウィンドウにドロップしても再生できます。'],
+  fl_none: ['資料夾裡沒有音樂', '文件夹里没有音乐', 'No music in these folders', 'フォルダに音楽がありません'], fl_look: ['正在找音樂', '正在找音乐', 'Looking for music', '音楽を探しています'], fl_read: ['讀取中 {0} / {1}', '读取中 {0} / {1}', 'Reading {0} of {1}', '読み込み中 {0} / {1}'], fl_gone: ['找不到', '找不到', 'not found', '見つかりません'],
+  fl_dropped: ['已移除「{0}」', '已移除“{0}”', 'Removed {0}', '「{0}」を外しました'], fl_let: ['放開就播放', '松开就播放', 'Drop to play', 'ドロップして再生'], fl_open: ['正在播這個資料夾，共 {0} 首', '正在播这个文件夹，共 {0} 首', 'Playing this folder, {0} songs', 'このフォルダを再生中、{0}曲'], fl_keep: ['加進「這台電腦」', '加进“这台电脑”', 'Keep it in My files', '「この PC」に追加'],
+  fl_show: ['顯示檔案位置', '显示文件位置', 'Show the file', 'ファイルの場所を表示'], no_sound: ['這裡沒有能播的檔案', '这里没有能播的文件', 'Nothing here can be played', '再生できるファイルがありません'], no_folder: ['找不到這個資料夾', '找不到这个文件夹', 'That folder can’t be found', 'フォルダが見つかりません'],
+  file_gone: ['找不到這首歌的檔案', '找不到这首歌的文件', 'The file of this song can’t be found', 'この曲のファイルが見つかりません'], passed_file: ['〈{0}〉的檔案不見了或打不開，跳過了', '〈{0}〉的文件不见了或打不开，跳过了', 'The file of “{0}” is gone or can’t be read. Skipped', '「{0}」のファイルを開けないため、次の曲へ進みました'],
+  fl_find: ['在這裡找', '在这里找', 'Find in here', 'ここで探す'], st_files_sub: ['把自己的音樂資料夾放進來一起聽', '把自己的音乐文件夹放进来一起听', 'Add folders with music of your own', '自分の音楽フォルダを追加できます'],
   go_back: ['返回', '返回', 'Back', '戻る'],
 }
 const at = { 'zh-TW': 0, 'zh-CN': 1, en: 2, ja: 3 }

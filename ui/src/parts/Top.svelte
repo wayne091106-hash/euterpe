@@ -6,7 +6,7 @@
   const type = v => { s.typed = v; if (v.trim() && !finding) go('find'); }
   let hand = $state(false); $effect(() => { s.page; hand = false })
   // Only the place that is open is lit.
-  const root = $derived(PL.some(p => p[0] === s.page.name) ? s.page.name : ['list'].includes(s.page.name) ? 'lists' : null)
+  const root = $derived(PL.some(p => p[0] === s.page.name) ? s.page.name : s.page.name === 'list' ? 'lists' : s.page.name === 'files' ? 'library' : null)
   const link = v => /[?&]list=/.test(v) || /youtu\.be\/|[?&]v=/.test(v)
   function key(e) { if (e.key === 'Escape') { if (s.typed) s.typed = ''; else input.blur() } else if (e.key === 'ArrowDown') { document.querySelector('[data-first]')?.focus(); e.preventDefault() } else if (e.key === 'Enter' && !e.isComposing) dispatchEvent(new CustomEvent('find-go', { detail: { next: e.shiftKey, aside: e.altKey } })) }
   function shut(e) { if (hand && !e.target.closest('.hand,.pop')) hand = false }

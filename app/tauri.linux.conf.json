@@ -1,0 +1,120 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": [
+          "mp3"
+        ],
+        "mimeType": "audio/mpeg",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "flac"
+        ],
+        "mimeType": "audio/flac",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "m4a",
+          "m4b"
+        ],
+        "mimeType": "audio/mp4",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "wav"
+        ],
+        "mimeType": "audio/x-wav",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "ogg",
+          "oga"
+        ],
+        "mimeType": "audio/ogg",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "opus"
+        ],
+        "mimeType": "audio/opus",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "aac"
+        ],
+        "mimeType": "audio/aac",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "aif",
+          "aiff"
+        ],
+        "mimeType": "audio/x-aiff",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "caf"
+        ],
+        "mimeType": "audio/x-caf",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "weba"
+        ],
+        "mimeType": "audio/webm",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mka"
+        ],
+        "mimeType": "audio/x-matroska",
+        "name": "Sound",
+        "description": "Sound file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  }
+}

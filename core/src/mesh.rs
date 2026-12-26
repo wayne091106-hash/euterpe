@@ -49,7 +49,8 @@ fn present(c: &Connection, me: &str) -> Result<BTreeMap<String, (i64, String)>> 
     for t in read::<Vec<Track>>(c, "aside")?.unwrap_or_default() { m.insert(format!("a:{}", t.id), (1, "1".into())); }
     for (a, b, x) in read::<Vec<crate::love::Duel>>(c, "duels")?.unwrap_or_default() { let k = if a < b { json!([a, b]) } else { json!([b, a]) }; m.insert(format!("d:{k}"), (1, json!([a, b, x]).to_string())); }
     if let Some(s) = read::<Value>(c, "settings")? { for (k, d) in TASTE { let v = &s[k]; let v = v.as_f64().filter(|_| !v.is_u64()).map_or(v.clone(), num); if !v.is_null() && v != d() { m.insert(format!("s:{k}"), (1, v.to_string())); } } }
-    Ok(m)
+    // A song that exists only as a file here means nothing to another device. The names of blocked singers may hold any sign.
+    m.retain(|k, _| k.starts_with("m:by:") || !k.contains('~')); Ok(m)
 }
 fn marks(c: &Connection) -> Result<Marks> { let mut s = c.prepare_cached("SELECT k,at,v FROM marks")?; let v = s.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect::<rusqlite::Result<_>>()?; Ok(v) }
 fn set(c: &Connection, m: &mut Marks, k: &str, at: i64, v: Option<String>) -> Result<()> { c.prepare_cached("INSERT INTO marks VALUES(?1,?2,?3) ON CONFLICT(k) DO UPDATE SET at=excluded.at,v=excluded.v")?.execute(params![k, at, v])?; m.insert(k.into(), (at, v)); Ok(()) }
@@ -108,7 +109,7 @@ impl Db {
         let turn: i64 = c.query_row("SELECT CAST(strftime('%s','now','start of month') AS INTEGER)*1000", [], |r| r.get(0))?;
         let m: Vec<Value> = marks(&c)?.into_iter().map(|(k, (at, v))| json!([k, at, v])).collect(); let m = json!(m);
         let plays = |q: &str| -> Result<Value> { let mut s = c.prepare_cached(q)?; let v: Vec<Value> = s.query_map([turn], |r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?, num(r.get(2)?)])))?.collect::<rusqlite::Result<_>>()?; Ok(json!(v)) };
-        let (old, new) = (plays("SELECT id,at,frac FROM plays WHERE at<?1 ORDER BY at,id")?, plays("SELECT id,at,frac FROM plays WHERE at>=?1 ORDER BY at,id")?); drop(c);
+        let (old, new) = (plays("SELECT id,at,frac FROM plays WHERE at<?1 AND id NOT LIKE '~%' ORDER BY at,id")?, plays("SELECT id,at,frac FROM plays WHERE at>=?1 AND id NOT LIKE '~%' ORDER BY at,id")?); drop(c);
         let pack = |name, key: &str, l: Value| -> Result<Bundle> {
             let ids: HashSet<String> = l.as_array().into_iter().flatten().filter_map(|x| { let s = x[0].as_str()?; Some(if key == "plays" { s } else if x[2].is_null() { return None } else if let Some(i) = s.strip_prefix("l:").or(s.strip_prefix("a:")).or(s.strip_prefix("b:")) { i } else if s.starts_with("e:") { s.rsplit(':').next()? } else { return None }.to_string()) }).collect();
             let mut ids: Vec<String> = ids.into_iter().collect(); ids.sort(); let t = self.get(&ids)?; let t: Vec<&Track> = ids.iter().filter_map(|i| t.get(i)).collect();

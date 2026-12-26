@@ -11,7 +11,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error as SErr, formats::*, io::*, meta::MetadataOptions, probe::Hint, units::Time};
+use crate::sound;
+use symphonia::core::{audio::SampleBuffer, codecs::CODEC_TYPE_AAC, errors::Error as SErr, formats::*, units::Time};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event { Started(u64), Finished(u64), Failed(u64), Idle, /// The device in use is gone; playback has been paused.
@@ -64,15 +65,12 @@ impl Source {
     pub fn deck_unless(&self, from_ms: u64, drop: Arc<AtomicBool>) -> Result<Deck> { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.build(from_ms, drop))).unwrap_or_else(|_| Err(anyhow!("broken"))) }
     fn build(&self, from_ms: u64, drop: Arc<AtomicBool>) -> Result<Deck> {
         let gate = Arc::new(Gate { drop, ..Default::default() });
-        if !crate::mp4::sound(&mut Cursor::gated(self.buf.clone(), gate.clone()), self.buf.len, self.buf.loaded() == 1.0)? { anyhow::bail!("broken"); }
-        let mss = MediaSourceStream::new(Box::new(Cursor::gated(self.buf.clone(), gate.clone())), Default::default());
-        let mut hint = Hint::new(); hint.with_extension("m4a");
-        let mut fmt = symphonia::default::get_probe().format(&hint, mss, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default())?.format;
-        gate.jump.store(true, Relaxed);
-        let tr = fmt.default_track().context("no track")?;
-        let (id, params) = (tr.id, tr.codec_params.clone());
-        let rate = params.sample_rate.unwrap_or(44100);
-        let mut dec = symphonia::default::get_codecs().make(&params, &DecoderOptions::default())?;
+        let at = || Cursor::gated(self.buf.clone(), gate.clone());
+        if sound::boxed(&mut at()) && !crate::mp4::sound(&mut at(), self.buf.len, self.buf.loaded() == 1.0)? { anyhow::bail!("broken"); }
+        // The person's own file is there as a whole, and its table of contents may stand at the end.
+        gate.jump.store(self.buf.own, Relaxed);
+        let o = sound::open(Box::new(at()))?; gate.jump.store(true, Relaxed);
+        let (rate, mut dec) = (o.rate(), o.decoder()?); let sound::Opened { mut fmt, track: id, params, .. } = o; let pad = params.codec == CODEC_TYPE_AAC;
         let mut base = 0.0;
         if from_ms > 0 {
             let t = Time::new(from_ms / 1000, (from_ms % 1000) as f64 / 1000.0);
@@ -86,7 +84,7 @@ impl Source {
         std::thread::Builder::new().name("decode".into()).stack_size(512 << 10).spawn(move || {
             // A decoder that trips over a broken file ends its song, nothing else.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut feed = Feed { out: prod, stop: quit.clone(), hold: VecDeque::with_capacity(PAD + 1), lead: if from_ms == 0 { PAD } else { 0 }, skipped };
+                let mut feed = Feed { out: prod, stop: quit.clone(), hold: VecDeque::with_capacity(PAD + 1), lead: if from_ms == 0 && pad { PAD } else { 0 }, pad, skipped };
                 let mut sb: Option<SampleBuffer<f32>> = None;
                 let mut errs = 0;
                 loop {
@@ -124,11 +122,12 @@ const PAD: usize = 2112;
 const BLOCK: usize = 1024;
 const HUSH: f32 = 1e-4;
 /// Passes decoded sound on and leaves out the padding, so that songs which belong together join up.
-struct Feed { out: HeapProd<f32>, stop: Arc<AtomicBool>, hold: VecDeque<[f32; 2]>, lead: usize, skipped: Arc<AtomicU32> }
+struct Feed { out: HeapProd<f32>, stop: Arc<AtomicBool>, hold: VecDeque<[f32; 2]>, lead: usize, /// Only AAC is padded. Silence in other files belongs to the music.
+    pad: bool, skipped: Arc<AtomicU32> }
 impl Feed {
     fn push(&mut self, s: &[f32], ch: usize) -> bool {
         for f in s.chunks_exact(ch) {
-            let f = [f[0], if ch > 1 { f[1] } else { f[0] }]; let hush = f[0].abs() < HUSH && f[1].abs() < HUSH;
+            let f = sound::two(f); let hush = self.pad && f[0].abs() < HUSH && f[1].abs() < HUSH;
             if self.lead > 0 { if hush || self.lead > PAD - BLOCK { self.lead -= 1; self.skipped.fetch_add(1, Relaxed); continue; } self.lead = 0; }
             // The last silent frames wait here until sound follows them; at the end of the file nobody asks for them.
             if hush { self.hold.push_back(f); if self.hold.len() > PAD { let x = self.hold.pop_front().unwrap_or_default(); if !self.put(x) { return false; } } continue; }
@@ -335,7 +334,9 @@ impl Engine {
 const REST: u32 = 20;
 fn feed<T: cpal::SizedSample + cpal::FromSample<f32>>(dev: &cpal::Device, conf: &cpal::StreamConfig, m: Arc<Mutex<Mixer>>, err: impl FnMut(cpal::StreamError) + Send + 'static) -> Result<cpal::Stream> {
     let (ch, mut t) = (conf.channels as usize, vec![]);
-    Ok(dev.build_output_stream(conf, move |o: &mut [T], _: &_| { t.resize(o.len(), 0.0); m.lock().fill(&mut t, ch); for (a, b) in o.iter_mut().zip(&t) { *a = T::from_sample(*b); } }, err, None)?)
+    // For test copies: everything runs as usual, but nothing is heard.
+    let silent = std::env::var_os("EUTERPE_SILENT").is_some();
+    Ok(dev.build_output_stream(conf, move |o: &mut [T], _: &_| { t.resize(o.len(), 0.0); m.lock().fill(&mut t, ch); if silent { t.fill(0.0); } for (a, b) in o.iter_mut().zip(&t) { *a = T::from_sample(*b); } }, err, None)?)
 }
 fn open(host: &cpal::Host, mixer: &Arc<Mutex<Mixer>>, rate: &AtomicU32, broken: Arc<AtomicBool>) -> Result<cpal::Stream> {
     use cpal::SampleFormat::*;

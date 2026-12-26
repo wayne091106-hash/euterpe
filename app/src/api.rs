@@ -20,7 +20,8 @@ impl App {
     fn home(&self, a: &Value) -> Result<Value> {
         let (near, mut sig) = (self.db.near()?, self.db.signals()?);
         let ids: HashSet<String> = near.values().flatten().map(|x| x.0.clone()).chain(sig.keys().cloned()).collect();
-        let tracks = self.db.get(&ids.into_iter().collect::<Vec<_>>())?; self.lean(&mut sig, &tracks, &near); let sig = sig;
+        let tracks = self.db.get(&ids.into_iter().collect::<Vec<_>>())?; self.lean(&mut sig, &tracks, &near); // A song that was only a file and is not there any more cannot be offered.
+        sig.retain(|k, _| !euterpe_core::files::own(k) || self.player.file_of(k).is_some()); let sig = sig;
         let w: HashMap<String, f32> = sig.iter().map(|(k, v)| (k.clone(), taste::worth(v))).collect();
         let groups = taste::clusters(&near, &w, &tracks, 6);
         let explore = a["explore"].as_f64().map(|x| x as f32).unwrap_or(self.player.settings.lock().explore);
@@ -132,7 +133,7 @@ impl App {
     fn calendar(&self, from: i64) -> Result<Vec<Value>> { let l = self.db.calendar(from)?; let m = self.db.get(&l.iter().map(|x| x.2.clone()).collect::<Vec<_>>())?; Ok(l.into_iter().filter_map(|(d, n, i)| Some(json!({"day": d, "n": n, "top": view(m.get(&i)?)}))).collect()) }
     fn like(self: &Arc<Self>, t: &Track, on: bool, weight: f32, at: i64) -> Result<()> {
         self.db.like(t, on, weight, at)?;
-        if self.player.settings.lock().push_likes && self.client.signed_in() { let (c, id) = (self.client.clone(), t.id.clone()); std::thread::spawn(move || { let _ = c.like(&id, on); }); }
+        if self.player.settings.lock().push_likes && self.client.signed_in() && !euterpe_core::files::own(&t.id) { let (c, id) = (self.client.clone(), t.id.clone()); std::thread::spawn(move || { let _ = c.like(&id, on); }); }
         (self.emit)("library", json!({"liked": t.id, "on": on})); (self.emit)("state", self.player.state()); self.grow(); Ok(())
     }
     fn duels(&self) -> Vec<love::Duel> { love::duels(&self.db) }
@@ -172,7 +173,7 @@ impl App {
         std::thread::Builder::new().name("grow".into()).stack_size(512 << 10).spawn(move || {
             let mut fails = 0;
             loop {
-                let have = me.db.near().unwrap_or_default(); let todo: Vec<Track> = me.db.liked().unwrap_or_default().into_iter().filter(|t| !have.contains_key(&t.id) && !me.tried.lock().contains(&t.id)).collect(); drop(have);
+                let have = me.db.near().unwrap_or_default(); let todo: Vec<Track> = me.db.liked().unwrap_or_default().into_iter().filter(|t| !euterpe_core::files::own(&t.id) && !have.contains_key(&t.id) && !me.tried.lock().contains(&t.id)).collect(); drop(have);
                 if todo.is_empty() || fails > 6 { break; }
                 let n = todo.len();
                 for (k, t) in todo.into_iter().enumerate() {
@@ -262,7 +263,10 @@ impl App {
             "delete_playlist" => { self.db.delete_playlist(arg(&a, "id")?)?; ok }
             "set_cover" => { let d = a["data"].as_str().unwrap_or(""); if !d.starts_with("data:image/") || d.len() > 400_000 { bail!("cover"); } self.db.set_kv(&format!("pc:{}", arg::<i64>(&a, "id")?), d)?; ok }
             "add_to" => { self.db.add_to(arg(&a, "id")?, &arg::<Vec<Track>>(&a, "tracks")?)?; ok } "remove_from" => { self.db.remove_from(arg(&a, "id")?, a["track"].as_str().unwrap_or(""))?; ok }
-            "lyrics" => { let t: Track = arg(&a, "track")?; if let Some(l) = self.db.kv(&format!("ol:{}", t.id)).and_then(|s| serde_json::from_str::<Value>(&s).ok()) { return Ok(l); } self.kept(&format!("l:{}", t.id), 90 * 86_400_000, || Ok(serde_json::to_value(lyrics::find(&self.client, &self.agent, &t)?)?)).map(|v| { if !p.settings.lock().script { return v; } let Ok(mut l) = serde_json::from_value::<lyrics::Lyrics>(v.clone()) else { return v }; lyrics::written(&mut l.lines, &self.client.language()); serde_json::to_value(l).unwrap_or(v) }) }
+            "lyrics" => { let t: Track = arg(&a, "track")?; if let Some(l) = self.db.kv(&format!("ol:{}", t.id)).and_then(|s| serde_json::from_str::<Value>(&s).ok()) { return Ok(l); }
+                // Words that lie beside the file, or in it, were put there on purpose. Without times they only serve when nothing better is found.
+                let here = p.file_of(&t.id).and_then(|f| euterpe_core::files::words(&f.path)); if let Some(l) = here.as_ref().filter(|l| l.synced) { return Ok(serde_json::to_value(l)?); }
+                self.kept(&format!("l:{}", t.id), 90 * 86_400_000, || Ok(serde_json::to_value(lyrics::find(&self.client, &self.agent, &t)?)?)).or_else(|e| here.map(|l| serde_json::to_value(l).map_err(Into::into)).unwrap_or(Err(e))).map(|v| { if !p.settings.lock().script { return v; } let Ok(mut l) = serde_json::from_value::<lyrics::Lyrics>(v.clone()) else { return v }; lyrics::written(&mut l.lines, &self.client.language()); serde_json::to_value(l).unwrap_or(v) }) }
             "listen" => self.listen(&a),
             "hush" => { self.away.store(a["away"].as_bool().unwrap_or(false), Relaxed); self.hush.store(true, Relaxed); ok }
             "takes" => Ok(self.open_takes()), "take_sound" => self.take_sound(arg(&a, "at")?), "take_ask" => self.ask_take(arg(&a, "at")?), "take_drop" => { self.forget_take(arg(&a, "at")?); ok }
@@ -308,6 +312,10 @@ impl App {
                 use std::io::Write; for n in 1..100 { let f = home.join(if n == 1 { format!("{name}.html") } else { format!("{name} {n}.html") }); if let Ok(mut o) = std::fs::File::options().write(true).create_new(true).open(&f) { o.write_all(html.as_bytes())?; return Ok(json!(f.to_string_lossy())); } } bail!("denied")
             }
             "export" => { let v = self.db.dump()?; let f = self.dir.join(format!("euterpe-{}.json", now_ms() / 1000)); let tmp = f.with_extension("part"); std::fs::write(&tmp, serde_json::to_vec_pretty(&v)?)?; std::fs::rename(&tmp, &f)?; Ok(json!(f.to_string_lossy())) }
+            "folders" => Ok(self.folders()), "add_folder" => self.add_folder(arg(&a, "path")?), "drop_folder" => self.drop_folder(&arg::<std::path::PathBuf>(&a, "path")?), "scan" => { self.scan(); Ok(self.folders()) }
+            "take_in" => { self.take_in(arg(&a, "paths")?); ok } "open_files" => self.open_files(arg(&a, "paths")?), "show_file" => { self.show_file(a["id"].as_str().unwrap_or(""))?; ok }
+            "file_of" => Ok(p.file_of(a["id"].as_str().unwrap_or("")).map_or(Value::Null, |f| json!({"path": f.path, "name": f.path.file_name().map(|n| n.to_string_lossy().into_owned())}))),
+            "files" => { let c = self.db.play_counts()?; let bpm = self.db.tempos()?; Ok(json!(self.db.filed()?.iter().map(|(t, r)| { let mut v = view(t); v["plays"] = json!(c.get(&t.id).copied().unwrap_or(0)); if let Some(b) = bpm.get(&t.id) { v["bpm"] = json!(b.round()); } v["root"] = json!(r); v }).collect::<Vec<_>>())) }
             "cache" => { let n: u64 = std::fs::read_dir(self.dir.join("audio"))?.flatten().filter_map(|e| Some(e.metadata().ok()?.len())).sum(); Ok(json!(n)) }
             "clear_cache" => { for e in std::fs::read_dir(self.dir.join("audio"))?.flatten() { if e.path().extension().is_some_and(|x| x == "m4a") { let _ = std::fs::remove_file(e.path()); } } ok }
             "cloud" => self.share_call(a["do"].as_str().unwrap_or("state"), &a), "sync" => self.sync(),

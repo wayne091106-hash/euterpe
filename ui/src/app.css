@@ -62,3 +62,5 @@ h1{font:var(--thin) 44px/1.2 var(--disp);letter-spacing:-.01em;text-wrap:balance
 @media(min-width:760px) and (max-height:780px){.vid aside .word{padding-block:2px}.vid aside .who{display:none}}
 /* The official player is never shown smaller than its terms allow. */
 #tv{min-width:200px;min-height:200px}
+
+.who button:empty{display:none}

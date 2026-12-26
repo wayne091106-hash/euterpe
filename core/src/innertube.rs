@@ -117,7 +117,7 @@ impl Client {
         });
         Ok(out)
     }
-    pub fn radio(&self, id: &str) -> Result<Vec<Track>> {
+    pub fn radio(&self, id: &str) -> Result<Vec<Track>> { if crate::files::own(id) { bail!("local"); }
         let v = self.post("next", json!({"videoId": id, "playlistId": format!("RDAMVM{id}"), "isAudioOnly": true}), false)?;
         Ok(panel_tracks(&v))
     }
@@ -169,7 +169,7 @@ impl Client {
         let gl = self.locale.read().1.clone();
         Ok(sections(&self.post("browse", json!({"browseId": "FEmusic_charts", "formData": {"selectedValues": [gl]}}), false)?))
     }
-    pub fn like(&self, id: &str, on: bool) -> Result<()> {
+    pub fn like(&self, id: &str, on: bool) -> Result<()> { if crate::files::own(id) { bail!("local"); }
         self.post(if on { "like/like" } else { "like/removelike" }, json!({"target": {"videoId": id}}), true)?;
         Ok(())
     }
@@ -186,7 +186,7 @@ impl Client {
         found.ok_or_else(|| anyhow!("none"))
     }
     /// Timed lyrics from the catalogue: (start ms, text).
-    pub fn timed_lyrics(&self, id: &str) -> Result<Vec<(u64, String)>> {
+    pub fn timed_lyrics(&self, id: &str) -> Result<Vec<(u64, String)>> { if crate::files::own(id) { bail!("local"); }
         let tab = self.lyrics_tab(id)?;
         let (hl, gl) = self.locale.read().clone();
         let v: Value = self.agent.post(&format!("{MUSIC}/youtubei/v1/browse?prettyPrint=false"))
@@ -210,7 +210,7 @@ impl Client {
     }
 
     /// Whether the owner of a video allows the official player on other pages. This is the service's public oEmbed address.
-    pub fn embeddable(&self, id: &str) -> Result<bool> {
+    pub fn embeddable(&self, id: &str) -> Result<bool> { if crate::files::own(id) { bail!("local"); }
         if self.rests("oembed").is_some() { bail!("busy"); }
         match self.agent.get("https://www.youtube.com/oembed").query("format", "json").query("url", &format!("https://www.youtube.com/watch?v={id}")).call() {
             Ok(_) => Ok(true), Err(ureq::Error::Status(429, _)) => { self.refused("oembed"); bail!("busy") } Err(ureq::Error::Status(400 | 401 | 404, _)) => Ok(false), Err(ureq::Error::Status(..)) => bail!("busy"), Err(_) => bail!("offline"),
@@ -226,7 +226,7 @@ impl Client {
         Some(v)
     }
     /// Resolve a directly playable AAC stream, anonymously. A refusal is final: `refused` for all songs, `unplayable` for this one.
-    pub fn audio(&self, id: &str) -> Result<Audio> {
+    pub fn audio(&self, id: &str) -> Result<Audio> { if crate::files::own(id) { bail!("local"); }
         let visitor = self.visitor().unwrap_or_default();
         let v: Value = self.agent.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .set("User-Agent", VISION_UA).set("X-Goog-Visitor-Id", &visitor)
@@ -477,9 +477,19 @@ fn header(v: &Value) -> Page {
     p
 }
 
+/// How long direct sound rests after a refusal: an hour, then three, then twelve. `last` is how many refusals came in a row and when the last rest ended;
+/// six quiet hours after a rest start the row again. Returns the new row and the end of the rest, in milliseconds.
+pub fn rest(last: Option<(u32, i64)>, now: i64) -> (u32, i64) {
+    const HOUR: i64 = 3_600_000; let n = last.filter(|l| now - l.1 < 6 * HOUR).map_or(0, |l| l.0); (n + 1, now + [1, 3, 12][n.min(2) as usize] * HOUR)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_refusal_rests_longer_each_time() {
+        const H: i64 = 3_600_000; let a = rest(None, 0); assert_eq!(a, (1, H)); let b = rest(Some(a), H + 1); assert_eq!(b, (2, 4 * H + 1)); let c = rest(Some(b), 5 * H); assert_eq!(c, (3, 17 * H)); assert_eq!(rest(Some(c), 18 * H).1, 30 * H); assert_eq!(rest(Some(c), 23 * H), (1, 24 * H));
+    }
     #[test]
     fn a_limit_on_searching_leaves_the_music_alone() {
         let c = Client::default(); c.refused("search"); assert!(c.rests("search").is_some_and(|s| s > 50)); assert!(c.rests("next").is_none()); assert!(c.resting().is_some());

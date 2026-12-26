@@ -89,6 +89,8 @@ impl App {
             for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() { let p = f.path(); let Some(id) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".m4a")).filter(|i| i.len() == 11).map(String::from) else { continue }; if have.contains(&id) || f.metadata().map_or(true, |m| m.len() > 24 << 20) { continue; }
                 if let Ok(b) = std::fs::read(&p) { store(&id, Buffer::from_bytes(b)); have.insert(id); std::thread::sleep(Duration::from_millis(1200)); } }
             let mut fails = 0; for t in me.db.liked().unwrap_or_default() { if me.db.kv("teach").is_none() || fails > 4 { break; } if have.contains(&t.id) || t.dur > 900 { continue; }
+                // A file of the person's own is listened to right here.
+                if let Some(b) = me.player.file_of(&t.id).and_then(|p| Buffer::file(&p.path).ok()) { if store(&t.id, b) { (me.emit)("ears", me.ear_state().unwrap_or_default()); } std::thread::sleep(Duration::from_millis(1200)); continue; } if euterpe_core::files::own(&t.id) { continue; }
                 // Songs that are asked for come first, and the service is left alone when it wants to be.
                 while me.player.busy() || me.client.resting().is_some() { std::thread::sleep(Duration::from_secs(5)); } me.client.turn();
                 match me.client.audio(&t.id) { Ok(u) => { let b = Buffer::fetch(me.agent.clone(), u.url, u.len, None); for _ in 0..600 { if b.loaded() >= 1.0 || b.lost() { break; } std::thread::sleep(Duration::from_millis(200)); } if b.loaded() >= 1.0 && store(&t.id, b) { fails = 0; (me.emit)("ears", me.ear_state().unwrap_or_default()); } else { fails += 1; } } Err(e) => { if e.to_string() == "refused" { break; } if e.to_string() != "unplayable" { fails += 1; } } }

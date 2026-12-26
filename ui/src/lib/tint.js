@@ -7,7 +7,7 @@ export function lab(r, g, b) {
 }
 // Worked-out colours are kept between runs, keyed by picture.
 const cache = new Map(Object.entries(JSON.parse(localStorage.pig || '{}'))); let keep
-export const idOf = u => { const d = decodeURIComponent(u), v = d.match(/\/vi\/([\w-]{11})/); return v ? v[1] : d.replace(/^.*?https?:\/\/[^/]+\//, '').replace(/=[^=]*$/, '').slice(-60) }
+export const idOf = u => { const d = decodeURIComponent(u), v = d.match(/\/vi\/([\w-]{11})|file:(~\w+)/); return v ? v[1] ?? v[2] : d.replace(/^.*?https?:\/\/[^/]+\//, '').replace(/=[^=]*$/, '').slice(-60) }
 export const known = src => cache.get(idOf(src))
 export function image(src) { return new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = no; i.src = src }) }
 let cx

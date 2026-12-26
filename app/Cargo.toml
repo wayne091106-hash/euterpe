@@ -1,6 +1,6 @@
 [package]
 name = "euterpe"
-version = "0.4.5"
+version = "0.5.0"
 edition = "2021"
 description = "A music player"
 license = "GPL-3.0-only"
@@ -28,6 +28,7 @@ qrcode = { version = "0.14", default-features = false }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 souvlaki = "0.8"
 tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }

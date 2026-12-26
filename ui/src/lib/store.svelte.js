@@ -8,7 +8,7 @@ import { cast } from './cast.js'
 import { away } from './sight.svelte.js'
 export const s = $state({
   now: { track: null, time: { pos: 0, dur: 0, playing: false, waiting: false, loaded: 0 }, liked: false, repeat: 'off', shuffle: false, speed: 1, volume: .8, sleep: null, embed: false, error: null, next: null, rev: 0 },
-  set: null, liked: new Set(), lists: [], page: { name: 'today' }, back: [], full: false, side: false, focus: null, toast: null, menu: null, ask: null, lyrics: null, pig: null, score: null, cap: null, hold: false, job: null, account: null, libRev: 0, homeRev: 0, q: { at: 0, list: [], rev: -1 }, aside: [], cloud: null, copied: [], start: 0, typed: '', seat: null, hearing: null, held: null, lit: true, flick: null, vol: null,
+  set: null, liked: new Set(), lists: [], page: { name: 'today' }, back: [], full: false, side: false, focus: null, toast: null, menu: null, ask: null, lyrics: null, pig: null, score: null, cap: null, hold: false, job: null, account: null, libRev: 0, homeRev: 0, q: { at: 0, list: [], rev: -1 }, aside: [], cloud: null, copied: [], start: 0, typed: '', seat: null, hearing: null, disk: null, drag: { on: false, sound: false, at: -1e9 }, held: null, lit: true, flick: null, vol: null,
   narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
 })
 const UI = { theme: 'auto', mode: 'dark', redraw: true, lang: guess(), vert: true, motion: true, sky: 'auto', found: [] }
@@ -63,7 +63,7 @@ export const long = ms => { const m = Math.round(ms / 6e4), h = m / 60 | 0; retu
 function state(n) {
   const old = s.now.track?.id; if ((n.marks ?? 0) > (s.now.marks ?? 0)) turned = Date.now(); s.now = n; tick(n.time); if (n.rev !== s.q.rev || n.at !== s.q.at || n.medley !== s.q.medley) pull(n); if (n.track?.id !== old) changed(n.track)
   if (n.embed && !embedded && (n.error === 'cut' || n.direct_off)) { const k = String(n.direct_off ?? ''); if (!k || localStorage.off !== k) toast(k ? t('direct_off', hm(n.direct_off)) : t('official_now')); localStorage.off = k; embedded = true }
-  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => toast(t('away'), l.length > 2 && { label: t('local_go'), run: () => play(l) })); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
+  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => toast(t('away'), l.length > 2 && { label: t('local_go'), run: () => play(l) })); if (er === 'file') toast(t('file_gone')); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
 }
 let err = null, embedded = false, pulling = 0, turned = 0
 // One history for everything that can be taken back. The queue keeps its own; whichever changed last goes first.
@@ -80,7 +80,7 @@ async function changed(tr) {
 }
 export async function again() { const tr = s.now.track, id = tr?.id; if (!id) return; try { const l = await api('lyrics', { track: tr }); if (s.now.track?.id === id) s.lyrics = l } catch { if (s.now.track?.id === id) s.lyrics = { lines: [], synced: false, none: true } } }
 export function toast(text, act) { const id = Math.random(); s.toast = { id, text, act }; setTimeout(() => { if (s.toast?.id === id) s.toast = null }, act ? 7000 : 2600) }
-export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_device', 'denied', 'full'].includes(k) ? t(k) : t('failed') }
+export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_sound', 'no_folder', 'no_device', 'denied', 'full'].includes(k) ? t(k) : t('failed') }
 export const attempt = async (p, ok) => { try { const r = await p; if (ok) toast(ok); return r } catch (e) { toast(explain(e)) } }
 
 let saving
@@ -120,6 +120,8 @@ export function newList(tracks = []) { s.ask = { title: t('ls_new'), value: '', 
 /** Exports come in several encodings: Apple Music writes UTF-16, older players the system's own. */
 const decode = b => { const u = new Uint8Array(b); if (u[0] === 0xff && u[1] === 0xfe) return new TextDecoder('utf-16le').decode(b); if (u[0] === 0xfe && u[1] === 0xff) return new TextDecoder('utf-16be').decode(b); for (const e of ['utf-8', 'big5', 'gb18030', 'shift_jis']) try { return new TextDecoder(e, { fatal: true }).decode(b) } catch {} return new TextDecoder().decode(b) }
 const own = new Set()
+/** A file that was dropped on the window. The program hands it over in pieces, so it behaves like one that was chosen here, at any size. */
+const far = (i, name, end, from = 0) => { const size = end - from, MB = 4 << 20, f = { name, size, slice: (a = 0, b = size) => far(i, name, from + Math.min(size, Math.max(0, b)), from + Math.min(size, Math.max(0, a))), arrayBuffer: async () => { const o = new Uint8Array(size); for (let p = 0; p < size; p += MB) o.set(new Uint8Array(await invoke('piece', { i, from: from + p, to: from + Math.min(size, p + MB) })), p); return o.buffer }, text: async () => new TextDecoder().decode(await f.arrayBuffer()), stream: () => { let p = 0; return new ReadableStream({ async pull(c) { if (p >= size) return c.close(); const b = new Uint8Array(await invoke('piece', { i, from: from + p, to: from + Math.min(size, p + MB) })); if (!b.length) return c.close(); p += b.length; c.enqueue(b) } }) } }; return f }
 export const copy = async x => { try { await navigator.clipboard.writeText(x); toast(t('copied')) } catch { toast(t('failed')) } }
 export async function importFile(f) {
   // What Google exports is read here, so that an archive of any size is never loaded as a whole.
@@ -132,6 +134,8 @@ export async function importFile(f) {
 }
 export async function openTrackMenu(e, track, extra = {}) {
   e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(), pt = e.type === 'contextmenu' && e.clientX, [cx, cy] = [e.clientX, e.clientY]; const plain = $state.snapshot(track)
+  // A song that is only a file has no page on YouTube.
+  const here = track.id.startsWith('~'), path = s.disk?.able ? await api('file_of', { id: track.id }).catch(() => null) : null
   // Every playlist is offered, and the ones that hold the song already say so.
   const have = new Set(s.lists.length ? await api('lists_of', { id: track.id }).catch(() => []) : []), file = l => { const on = have.has(l.id), put = () => api('add_to', { id: l.id, tracks: [plain] }).then(refreshLists), out = () => api('remove_from', { id: l.id, track: plain.id }).then(refreshLists); return { label: l.name, on, run: async () => { if (await attempt((on ? out : put)().then(() => 1))) undoable(t(on ? 'out_of' : 'added_to', l.name), on ? put : out) } } }
   s.menu = { id: track.id, x: pt ? cx : r.right, y: pt ? cy : r.bottom + 4, top: pt ? undefined : r.top, right: !pt, items: [
@@ -142,7 +146,8 @@ export async function openTrackMenu(e, track, extra = {}) {
     { label: t('song_page'), run: () => go('song', { track: plain }) },
     track.artistId && { label: t('go_artist'), run: () => go('open', { id: track.artistId, kind: 'artist' }) }, track.albumId && { label: t('go_album'), run: () => go('open', { id: track.albumId, kind: 'album' }) },
     less(plain, extra),
-    { label: t('open_yt'), run: () => invoke('open', { url: `https://www.youtube.com/watch?v=${track.id}` }).catch(() => toast(t('failed'))) }, { label: t('copy_link'), run: () => { own.add(track.id); copy(`https://music.youtube.com/watch?v=${track.id}`) } },
+    path && { label: t('fl_show'), run: () => attempt(api('show_file', { id: track.id })) },
+    ...(here ? [] : [{ label: t('open_yt'), run: () => invoke('open', { url: `https://www.youtube.com/watch?v=${track.id}` }).catch(() => toast(t('failed'))) }, { label: t('copy_link'), run: () => { own.add(track.id); copy(`https://music.youtube.com/watch?v=${track.id}`) } }]),
     extra.remove && { label: t('remove'), run: extra.remove },
   ].filter(x => x !== undefined && x !== false && x !== '').filter((x, i, a) => x || (a[i + 1] && i)) }
 }
@@ -158,7 +163,11 @@ export async function boot() {
   }
   if (!mobile) invoke('words', {}).then(v => s.words = v).catch(() => {}); listen('words', e => s.words = e.payload.on); listen('away', e => away(e.payload)); listen('shrunk', () => toast(t('mini_yt')))
   s.set = await api('settings'); Object.assign(ui, UI, s.set.ui); if (!s.set.ui?.cast) look({ cast: 1, theme: 'auto' }); if (s.set.ui && !s.set.ui.sky && s.set.ui.snow === false) ui.sky = 'off'; if (!THEMES.includes(ui.theme)) ui.theme = 'auto'; s.world = ui.theme !== 'auto' ? ui.theme : THEMES.includes(localStorage.world) ? localStorage.world : 'field'; if (!s.set.ui?.lang) look({ lang: ui.lang })
-  s.liked = new Set(await api('liked_ids')); refreshLists(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t('passed', e.payload.name))); listen('local', () => toast(t('local_now')))
+  s.liked = new Set(await api('liked_ids')); refreshLists(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t(e.payload.why === 'file' ? 'passed_file' : 'passed', e.payload.name)));
+  if (!mobile) { api('folders').then(v => s.disk = v).catch(() => {}); listen('folders', e => s.disk = e.payload); listen('drag', e => s.drag = { ...s.drag, ...e.payload, at: performance.now() })
+    listen('dropped', e => { const l = e.payload.map((f, i) => far(i, f.name, f.size)); if (s.page.name === 'sync' && /\.(lrc|txt)$/i.test(l[0].name)) dispatchEvent(new CustomEvent('words-file', { detail: l[0] })); else importFile(l[0]) })
+    listen('opened', e => { const { error, folder, n } = e.payload; if (error) toast(explain(error)); else if (folder) toast(t('fl_open', n), { label: t('fl_keep'), run: async () => { s.disk = await api('add_folder', { path: folder }); go('files') } }) }) }
+   listen('local', () => toast(t('local_now')))
   listen('restored', e => toast(!e.payload?.lasting ? t('no_saving') : e.payload.from ? t('restored', new Intl.DateTimeFormat(ui.lang, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(e.payload.from)) : t('restored_new'))); listen('state', e => state(e.payload)); listen('pos', e => tick(e.payload)); listen('score', e => { if (e.payload && e.payload.id === s.now.track?.id) s.score = e.payload })
   listen('library', async () => { s.liked = new Set(await api('liked_ids')); refreshLists(); s.libRev++ })
   listen('grown', () => { if (s.page.name !== 'today') s.homeRev++ })

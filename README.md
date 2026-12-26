@@ -6,7 +6,7 @@
 
 **A music player where the song is a night sky.**
 
-Plays the YouTube Music catalogue. Rust, Tauri and Svelte. Windows, with previews for Android, macOS and Linux.
+Plays the YouTube Music catalogue and the files on your computer. Rust, Tauri and Svelte. Windows, with previews for Android, macOS and Linux.
 
 English · [繁體中文](README.zh-TW.md)
 
@@ -51,6 +51,7 @@ Every song keeps the colours of its cover, so a playlist looks like itself and a
 
 ## And also
 
+- **Your own files too.** Add folders, drop files on the window or open them from the file manager: MP3, FLAC, WAV, AAC, ALAC, OGG, Opus and AIFF. A file of a song you have saved plays in its place, with no connection needed. Files without a cover get one drawn for them. On computers only.
 - **Bring everything along.** Drop in a Google Takeout archive as it is, or a CSV, or paste links. Comments, searches and subscriptions in the archive are never read.
 - **What is this song?** Recognises what is playing around you or on the computer. A recording it could not place is kept for another try. Humming searches your own songs.
 - **Lyrics in time**, with an editor and a version that floats on the desktop. Traditional and Simplified Chinese are converted for you.
@@ -73,7 +74,7 @@ Every song keeps the colours of its cover, so a playlist looks like itself and a
 
 The downloads start with YouTube's own embedded player. The equaliser, speed, crossfade and, on Android, music with the screen off need direct playback, which is a switch in the settings. Syncing is in the Windows and Android downloads.
 
-To build it yourself you need Rust 1.96, Node 24 and Bun, plus WebView2 on Windows.
+A version you build yourself starts with direct playback. You need Rust 1.96, Node 24 and Bun, plus WebView2 on Windows.
 
 
     cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
@@ -91,7 +92,7 @@ Google's services a phone shows a code instead. Signing in to YouTube Music happ
 out removes both. The recogniser compares sound with the user's own songs on this device first, then turns a few seconds
 into a fingerprint and sends that to Shazam; the recording itself is never sent. A recording that was not recognised is
 kept on this device so it can be tried again later, and can be deleted on the recogniser page. Humming is compared on this
-device only. Guest requests are served on the home network only, under a random address that ends
+device only. Your own sound files are only read, and what they are called stays on this device; only looking up lyrics or similar songs sends a title and an artist. Guest requests are served on the home network only, under a random address that ends
 with the session. Lyrics come from LRCLIB; the song name and artist are sent there.
 
 **Not affiliated.** Euterpe is an independent project. It is not affiliated with or endorsed by Google, YouTube, Shazam or LRCLIB, whose names
@@ -99,7 +100,7 @@ belong to their owners. It hosts no music. Each person is responsible for follow
 
 **Third-party work.** The fingerprint in `core/src/recognize.rs` follows [ShazamAPI](https://github.com/Numenorean/ShazamAPI), which credits
 [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0) as its source. The typefaces in `ui/` are under the SIL Open Font
-License 1.1, and the decoder `symphonia` is under the MPL 2.0.
+License 1.1, and the decoders `symphonia` and `opuscule` are under the MPL 2.0.
 
 Simplified and traditional lyrics are converted with `ferrous-opencc` (Apache-2.0), which carries the OpenCC
 dictionaries (Apache-2.0). The other packages are named in `Cargo.lock` and

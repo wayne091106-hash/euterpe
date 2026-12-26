@@ -2,6 +2,7 @@ mod account;
 mod api;
 #[cfg(windows)]
 mod clip;
+mod disk;
 mod hear;
 #[cfg(target_os = "android")]
 mod phone;
@@ -17,13 +18,29 @@ use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State, WebviewUrl, Webvie
 
 pub struct App { pub client: Arc<Client>, pub db: Arc<Db>, pub player: Arc<Player>, pub agent: ureq::Agent, pub dir: PathBuf, pub emit: Emit, pub hush: AtomicBool, /// The page that asked has been left.
     pub away: AtomicBool, pub asking: AtomicBool, pub learning: AtomicBool, pub keeping: Mutex<()>, /// Songs whose address was copied lately, newest first.
-    pub copied: Mutex<Vec<euterpe_core::model::Track>>, pub importing: AtomicBool, pub growing: AtomicBool, pub tried: Mutex<HashSet<String>>, pub share: share::Share, pub known: Mutex<(i64, Vec<(Value, euterpe_core::names::Key, euterpe_core::names::Key, f32)>)>, eyes: AtomicU64 }
+    pub copied: Mutex<Vec<euterpe_core::model::Track>>, pub importing: AtomicBool, pub growing: AtomicBool, pub tried: Mutex<HashSet<String>>, pub share: share::Share, pub known: Mutex<(i64, Vec<(Value, euterpe_core::names::Key, euterpe_core::names::Key, f32)>)>, eyes: AtomicU64, /// Folders of the person's own are being read, and have to be read once more.
+    pub scanning: AtomicBool, pub rescan: AtomicBool, pub reading: Mutex<(usize, usize)>, /// Files dropped on the window that the page may read.
+    pub dropped: Mutex<Vec<PathBuf>> }
 type Shared<'a> = State<'a, Arc<App>>;
 
 #[tauri::command]
 async fn api(app: Shared<'_>, name: String, args: Value) -> Result<Value, String> {
     let app = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || app.call(&name, args)).await.map_err(|_| "internal".to_string())?.map_err(|e| e.to_string())
+}
+/// A part of a dropped file, as bytes.
+#[tauri::command]
+async fn piece(app: Shared<'_>, i: usize, from: u64, to: u64) -> Result<tauri::ipc::Response, String> { let app = app.inner().clone(); tauri::async_runtime::spawn_blocking(move || app.piece(i, from, to)).await.map_err(|_| "internal".to_string())?.map(tauri::ipc::Response::new).map_err(|e| e.to_string()) }
+/// Ask with the system's own window: for a folder to keep, or for files to play. Nothing chosen answers with nothing.
+#[cfg(desktop)]
+#[tauri::command]
+async fn pick(h: AppHandle, title: String, files: bool) -> Result<Value, String> {
+    use tauri_plugin_dialog::DialogExt; let app = h.state::<Arc<App>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut d = h.dialog().file().set_title(&title); if let Some(w) = h.get_webview_window("main") { d = d.set_parent(&w); }
+        if !files { return match d.blocking_pick_folder().and_then(|p| p.into_path().ok()) { Some(p) => app.add_folder(p), None => Ok(Value::Null) }; }
+        let kinds: Vec<&str> = euterpe_core::sound::KINDS.iter().chain(euterpe_core::sound::FILMS).copied().collect(); let l: Vec<PathBuf> = d.add_filter(&title, &kinds).blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect(); if l.is_empty() { Ok(Value::Null) } else { app.open_files(l) }
+    }).await.map_err(|_| "internal".to_string())?.map_err(|e| e.to_string())
 }
 /// Stream analysis frames until another stream starts or `off`.
 #[tauri::command]
@@ -62,7 +79,7 @@ async fn shape(h: AppHandle, mode: String) -> Result<(), String> {
     let framed = h.state::<Arc<App>>().player.framed_now();
     w.set_min_size(Some(Size::Logical(if mini && framed { LogicalSize::new(320.0, 320.0) } else if mini { LogicalSize::new(260.0, 84.0) } else { LogicalSize::new(360.0, 560.0) }))).map_err(e)?;
     let back = if mini { None } else { *LARGE.lock() }; let tiny = if framed { LogicalSize::new(360.0, 332.0) } else { LogicalSize::new(360.0, 420.0) };
-    w.set_size(match back { Some(((_, s), _)) => Size::Physical(s), None if mini => Size::Logical(tiny), None => Size::Logical(LogicalSize::new(1280.0, 820.0)) }).map_err(e)?;
+    w.set_size(match back { Some(((_, s), _)) => Size::Physical(s), None if mini => Size::Logical(tiny), None => Size::Logical(roomy(&h)) }).map_err(e)?;
     w.set_always_on_top(mini).map_err(e)?;
     if mini && !was {
         // It opens where it was left, or in the lower corner of the screen the window is on.
@@ -150,11 +167,13 @@ fn window_on(h: &AppHandle, _seat: Option<i32>) -> tauri::Result<()> {
     SMALL.store(false, Relaxed);
     let b = WebviewWindowBuilder::new(h, "main", WebviewUrl::default());
     #[cfg(desktop)]
-    let b = b.title("Euterpe").inner_size(1280.0, 820.0).min_inner_size(360.0, 560.0).center().background_color(tauri::window::Color(26, 29, 32, 255));
+    let size = roomy(h);
+    #[cfg(desktop)]
+    let b = b.title("Euterpe").inner_size(size.width, size.height).min_inner_size(360.0, 560.0).center().background_color(tauri::window::Color(26, 29, 32, 255));
     #[cfg(target_os = "windows")]
     let b = shared(b.decorations(false).shadow(true));
     #[cfg(target_os = "macos")]
-    let b = b.hidden_title(true);
+    let b = b.hidden_title(true).title_bar_style(tauri::TitleBarStyle::Transparent);
     #[cfg(target_os = "android")]
     let b = match _seat { Some(i) => b.activity_id(i), None => b };
     let _w = b.build()?;
@@ -166,6 +185,7 @@ fn window_on(h: &AppHandle, _seat: Option<i32>) -> tauri::Result<()> {
 /// Covers go through here: resized at the source, cached on disk, readable for colour work.
 fn cover(app: &App, path: &str) -> Option<Vec<u8>> {
     let (size, url) = path.trim_start_matches('/').split_once('/')?; let size: u32 = size.parse().ok()?; let mut url = url.to_string();
+    if let Some(id) = url.strip_prefix("file:") { return std::fs::read(app.sleeve(id, size)?).ok(); }
     let host = host(&url)?;
     if !(host.ends_with(".googleusercontent.com") || host.ends_with(".ytimg.com") || host.ends_with(".ggpht.com") || host.ends_with(".mzstatic.com")) { return None; }
     if host.ends_with("ytimg.com") {
@@ -219,20 +239,35 @@ mod desk {
             MediaControlEvent::Next => p.skip(1), MediaControlEvent::Previous => p.skip(-1), MediaControlEvent::SetPosition(t) => p.seek(t.0.as_millis() as u64), MediaControlEvent::Raise => { let _ = window(&h); } _ => {} } }); }).ok()?;
         Some(c)
     }
-    pub fn show(c: &mut MediaControls, s: &Value, last: &mut String) {
+    pub fn show(c: &mut MediaControls, a: &App, s: &Value, last: &mut String) {
         let t = &s["track"]; let id = t["id"].as_str().unwrap_or("").to_string();
-        if id != *last { let _ = c.set_metadata(MediaMetadata { title: t["name"].as_str(), artist: t["by"].as_str(), album: t["album"].as_str(), cover_url: t["cover"].as_str().filter(|s| !s.is_empty()), duration: t["dur"].as_u64().filter(|d| *d > 0).map(Duration::from_secs) }); *last = id; }
+        if id != *last { let own = t["cover"].as_str().and_then(|s| s.strip_prefix("file:")).map(|i| a.sleeve(i, 480).map(|p| format!("file://{}", p.display())).unwrap_or_default()); let _ = c.set_metadata(MediaMetadata { title: t["name"].as_str(), artist: t["by"].as_str(), album: t["album"].as_str(), cover_url: own.as_deref().or(t["cover"].as_str()).filter(|s| !s.is_empty()), duration: t["dur"].as_u64().filter(|d| *d > 0).map(Duration::from_secs) }); *last = id; }
         let at = Some(MediaPosition(Duration::from_millis(s["time"]["pos"].as_u64().unwrap_or(0))));
         let _ = c.set_playback(if s["track"].is_null() { MediaPlayback::Stopped } else if s["time"]["playing"].as_bool() == Some(true) { MediaPlayback::Playing { progress: at } } else { MediaPlayback::Paused { progress: at } });
     }
 }
+
+/// Files the system or another start of the program hands over. Opening several at once arrives one by one, so a moment is left for the others.
+#[cfg(desktop)]
+fn hand(h: &AppHandle, l: Vec<PathBuf>) {
+    static LAST: AtomicU64 = AtomicU64::new(0); if l.is_empty() { return; } let n = LAST.fetch_add(1, Relaxed) + 1; WAITING.lock().push(l); let h = h.clone();
+    std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(280)); if LAST.load(Relaxed) != n { return; } let Some(a) = h.try_state::<Arc<App>>().map(|a| a.inner().clone()) else { return }; let l = std::mem::take(&mut *WAITING.lock()); let several = l.len() > 1; let l = l.concat(); if !l.is_empty() { a.take_in(if several { euterpe_core::files::sorted(l) } else { l }); } });
+}
+/// What came before the library was open stays here until it is.
+#[cfg(desktop)]
+static WAITING: Mutex<Vec<Vec<PathBuf>>> = Mutex::new(vec![]);
+/// As large as the window is meant to be, or as the screen has room for.
+#[cfg(desktop)]
+fn roomy(h: &AppHandle) -> tauri::LogicalSize<f64> { let m = h.primary_monitor().ok().flatten().map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor())).unwrap_or(tauri::LogicalSize::new(1280.0, 900.0)); tauri::LogicalSize::new(m.width.clamp(360.0, 1280.0), (m.height - 36.0).clamp(560.0, 820.0)) }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let b = tauri::Builder::default();
     #[cfg(desktop)]
     // One copy per library: a run with its own data folder stands beside the installed one.
-    let b = if std::env::var_os("EUTERPE_DATA").is_some() { b } else { b.plugin(tauri_plugin_single_instance::init(|h, _, _| { let _ = window(h); })) };
+    let b = if std::env::var_os("EUTERPE_DATA").is_some() { b } else { b.plugin(tauri_plugin_single_instance::init(|h, l, cwd| { let _ = window(h); hand(h, disk::named(l.into_iter().skip(1), std::path::Path::new(&cwd))); })) };
+    #[cfg(desktop)]
+    let b = b.plugin(tauri_plugin_dialog::init());
     #[cfg(desktop)]
     let b = b.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     let ctx = tauri::generate_context!();
@@ -263,7 +298,7 @@ pub fn run() {
         let emit: Emit = Arc::new(move |n, v| { if n == "state" { let _ = tx.lock().send(v.clone()); } if n == "pos" && away() { return; } if eh.get_webview_window("main").is_some() || eh.get_webview_window("words").is_some() { let _ = eh.emit(n, v); } });
         let sh = h.clone(); let player = Player::new(client.clone(), db.clone(), dir.join("audio"), emit.clone(), Arc::new(move || !away() && sh.get_webview_window("main").is_some()));
         let lang = player.settings.lock().ui["lang"].as_str().unwrap_or("zh-TW").to_string(); client.set_language(&lang);
-        let app = Arc::new(App { client, db, player, agent: euterpe_core::innertube::agent(), dir, emit, hush: AtomicBool::new(false), away: AtomicBool::new(false), asking: AtomicBool::new(false), learning: AtomicBool::new(false), keeping: Mutex::new(()), copied: Default::default(), importing: AtomicBool::new(false), growing: AtomicBool::new(false), tried: Default::default(), share: share::Share::new(), known: Default::default(), eyes: AtomicU64::new(0) });
+        let app = Arc::new(App { client, db, player, agent: euterpe_core::innertube::agent(), dir, emit, hush: AtomicBool::new(false), away: AtomicBool::new(false), asking: AtomicBool::new(false), learning: AtomicBool::new(false), keeping: Mutex::new(()), copied: Default::default(), importing: AtomicBool::new(false), growing: AtomicBool::new(false), tried: Default::default(), share: share::Share::new(), known: Default::default(), eyes: AtomicU64::new(0), scanning: AtomicBool::new(false), rescan: AtomicBool::new(false), reading: Default::default(), dropped: Default::default() });
         t.manage(app.clone()); account::attach(&h); app.share_start(); { let app = app.clone(); std::thread::spawn(move || app.warm()); }
         #[cfg(target_os = "android")]
         phone::follow(&h, rx);
@@ -272,10 +307,12 @@ pub fn run() {
         #[cfg(desktop)]
         {
             desk::tray(&h, &lang)?;
-            if let Some(c) = desk::media(&h) { let c = Arc::new(Mutex::new(Holder(c))); let h = h.clone(); std::thread::spawn(move || { let last = Arc::new(Mutex::new(String::new())); for s in rx { let (c, last) = (c.clone(), last.clone()); let _ = h.run_on_main_thread(move || desk::show(&mut c.lock().0, &s, &mut last.lock())); } }); }
+            if let Some(c) = desk::media(&h) { let c = Arc::new(Mutex::new(Holder(c))); let h = h.clone(); std::thread::spawn(move || { let last = Arc::new(Mutex::new(String::new())); for s in rx { let (c, last) = (c.clone(), last.clone()); let a = h.state::<Arc<App>>().inner().clone(); let _ = h.run_on_main_thread(move || desk::show(&mut c.lock().0, &a, &s, &mut last.lock())); } }); }
         }
         // Right after a crash the web view's folder is still held by the old process for a moment.
         for n in 0.. { match window(&h) { Ok(()) => break, Err(e) if n < 14 => { euterpe_core::log(&format!("window: {e}")); std::thread::sleep(Duration::from_millis(500)); } Err(e) => return Err(e.into()) } }
+        #[cfg(desktop)]
+        { let mut l = disk::named(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()), &std::env::current_dir().unwrap_or_default()); if l.is_empty() { l = WAITING.lock().pop().unwrap_or_default(); } hand(&h, l); app.scan(); }
         #[cfg(desktop)]
         if updates { let h = h.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(20)); let h2 = h.clone(); tauri::async_runtime::block_on(async move { use tauri_plugin_updater::UpdaterExt; if let Ok(u) = h2.updater() { if let Ok(Some(up)) = u.check().await { let v = up.version.clone(); if let Ok(b) = up.download(|_, _| {}, || {}).await {
             // Installing ends the program on Windows: wait until nothing plays and nobody is looking, and keep the place first.
@@ -286,10 +323,10 @@ pub fn run() {
         #[cfg(windows)]
         clip::watch(app.clone());
         // Quiet housekeeping once the first screen is up.
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(8)); if let Some(r) = restored { (app.emit)("restored", r); } loop { if lasting { if let Err(e) = app.db.copy_daily(&app.dir) { euterpe_core::log(&format!("backup: {e}")); } } let _ = app.db.tidy(); euterpe_core::stream::trim_cache(&app.dir.join("covers"), 200 << 20);  app.grow(); app.recheck(); app.learn(); if app.client.signed_in() { let last = app.db.kv("synced").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0); if now_ms() - last > 6 * 3_600_000 { let r = app.sync(); (app.emit)("account", json!({"signedIn": app.client.signed_in(), "error": r.err().map(|e| e.to_string())})); } } std::thread::sleep(Duration::from_secs(1800)); } });
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(8)); if let Some(r) = restored { (app.emit)("restored", r); } loop { if lasting { if let Err(e) = app.db.copy_daily(&app.dir) { euterpe_core::log(&format!("backup: {e}")); } } let _ = app.db.tidy(); euterpe_core::stream::trim_cache(&app.dir.join("covers"), 200 << 20);  if disk::ABLE { app.scan(); } app.grow(); app.recheck(); app.learn(); if app.client.signed_in() { let last = app.db.kv("synced").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0); if now_ms() - last > 6 * 3_600_000 { let r = app.sync(); (app.emit)("account", json!({"signedIn": app.client.signed_in(), "error": r.err().map(|e| e.to_string())})); } } std::thread::sleep(Duration::from_secs(1800)); } });
         Ok(())
     })
-    .invoke_handler(tauri::generate_handler![api, look, open, #[cfg(desktop)] login, #[cfg(desktop)] shape, #[cfg(desktop)] words])
+    .invoke_handler(tauri::generate_handler![api, look, open, piece, #[cfg(desktop)] pick, #[cfg(desktop)] login, #[cfg(desktop)] shape, #[cfg(desktop)] words])
     .build(ctx).expect("start")
     .run(|h, e| match e {
         // Closing the window frees the whole interface; the player keeps going from the tray.
@@ -300,6 +337,12 @@ pub fn run() {
             let p = h.state::<Arc<App>>().player.clone();
             if !SMALL.load(Relaxed) && p.framed_now() && p.is_playing() && p.settings.lock().tray { api.prevent_close(); let h = h.clone(); tauri::async_runtime::spawn(async move { if shape(h.clone(), "mini".into()).await.is_ok() { let _ = h.emit("shrunk", ()); } }); }
         }
+        #[cfg(desktop)]
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::DragDrop(d), .. } if label == "main" => { use tauri::DragDropEvent::*; match d {
+            Enter { paths, .. } => { let _ = h.emit("drag", json!({"on": true, "sound": paths.iter().any(|p| p.is_dir() || euterpe_core::files::plays(p))})); }
+            Drop { paths, .. } => { let _ = h.emit("drag", json!({"on": false})); hand(h, paths); } Leave => { let _ = h.emit("drag", json!({"on": false})); } _ => {} } }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => { let _ = window(h); hand(h, urls.iter().filter_map(|u| u.to_file_path().ok()).collect()); }
         // A click in the Dock after the window was closed.
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => if let Err(e) = window(h) { euterpe_core::log(&format!("window: {e}")); },

@@ -25,12 +25,12 @@ when the page comes from an IP address, so test it with the packaged interface.
 
 ## Test
 
-cargo test -p euterpe-core --lib
+    cargo test -p euterpe-core
     cargo run -p euterpe-core --example titles <file>    # how upload titles are read
     cargo run -p euterpe-core --bin cli -- eval <library.db>  # recommendation measurements
     cargo run -p euterpe-core --bin cli -- ahead <library.db> # guesses later saves from earlier ones
 
-`EUTERPE_DATA` points the app at another data folder.
+`EUTERPE_DATA` points the app at another data folder. `EUTERPE_SILENT=1` plays without sending any sound to the device, for tests.
 
 Syncing can be tried without Google. Build with `--features fake`, start `cargo run -p euterpe-core --features fake --example
 fake_drive`, and run two copies with `EUTERPE_CLOUD=http://127.0.0.1:9777` and different data folders. Such a copy
@@ -46,9 +46,21 @@ Two ways, chosen per song:
   lies over it. Otherwise the song's cover stands in front for about four seconds after a start or a jump, and narrow places
   crop the sides of the picture.
 
-If the service declines direct sound, the app uses the official player for the next twelve hours. It does not try to get
+If the service declines direct sound, the app uses the official player for an hour, then three, then twelve if it is declined again. It does not try to get
 around that. Direct playback is not covered by YouTube's terms of service. A build for an app store should set
 `official` to true and keep it there.
+
+## Files of one's own
+
+`core/src/files.rs` reads folders and tags, `core/src/sound.rs` opens the formats, `app/src/disk.rs` handles folders, dropping and "open with".
+Files are never written to or moved.
+
+A file is taken for a song of the catalogue when its name ends in the video's number, as in `Name [abcdefghijk].opus`, or when a tag
+holds a link to it. Otherwise title, singer, kind of version and length (within 3 seconds) all have to agree with a song in the library.
+Everything else becomes a song of its own whose number begins with `~`. Such songs are left out of syncing, and nothing is asked
+of the service under that number. Before any other source is tried, a song with a file plays from the file.
+
+An `.lrc` file with the same name supplies the lyrics; a picture inside the file, beside it or in its folder supplies the cover.
 
 ## Resource use
 

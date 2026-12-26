@@ -80,9 +80,10 @@ jobs:
         run: |
           export EUTERPE_DATA="$RUNNER_TEMP/try"; mkdir -p "$EUTERPE_DATA"
           if [ "$RUNNER_OS" = macOS ]; then "$(ls -d t/release/bundle/macos/*.app | head -1)/Contents/MacOS/euterpe" > try.log 2>&1 &
-          else sudo apt-get install -y xvfb imagemagick >/dev/null; export DISPLAY=:9; Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2; DISPLAY=:9 t/release/euterpe > try.log 2>&1 & fi
+          else sudo apt-get install -y xvfb imagemagick dbus-x11 >/dev/null; (Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 &); sleep 2; export DISPLAY=:9; eval "$(dbus-launch --sh-syntax)"; t/release/euterpe > try.log 2>&1 & fi
           app=$!; sleep 25
           if [ "$RUNNER_OS" = macOS ]; then screencapture -x try.png || true; else import -window root try.png || true; fi
+          [ "$RUNNER_OS" = macOS ] || [ "$(identify -format %k try.png)" -gt 100 ] || { echo "The window stayed empty"; exit 1; }
           cat try.log; ls -la "$EUTERPE_DATA"; kill -0 $app; kill $app
       - if: always() && runner.os != 'Windows'
         uses: actions/upload-artifact@v4
@@ -90,7 +91,7 @@ jobs:
       - name: Add the installers to the draft
         shell: bash
         run: |
-          find t/release/bundle -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
+          find t/release/bundle -type f ! -name 'linuxdeploy*' \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
 
   updates:
     if: vars.UPDATER_PUBKEY != ''

@@ -1,10 +1,11 @@
 //! What a finished download can tell us about a song: its shape, tempo, most repeated passage,
 //! and harmony, which is enough to line up two versions of the same song.
 use crate::stream::{Buffer, Cursor};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::sync::Arc;
-use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+use crate::sound;
+use symphonia::core::audio::SampleBuffer;
 
 pub const POINTS: usize = 480;
 const STEP: usize = 1024;
@@ -17,13 +18,8 @@ pub struct Score {
 }
 
 fn mono(buf: Arc<Buffer>) -> Result<(Vec<f32>, f32)> {
-    if !crate::mp4::sound(&mut Cursor::new(buf.clone()), buf.len, buf.loaded() == 1.0)? { anyhow::bail!("broken"); }
-    let mss = MediaSourceStream::new(Box::new(Cursor::new(buf)), Default::default());
-    let mut hint = Hint::new(); hint.with_extension("m4a");
-    let mut fmt = symphonia::default::get_probe().format(&hint, mss, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default())?.format;
-    let tr = fmt.default_track().context("no track")?; let (id, par) = (tr.id, tr.codec_params.clone());
-    let rate = par.sample_rate.unwrap_or(44100); let dec = (rate / 11025).max(1) as usize;
-    let mut d = symphonia::default::get_codecs().make(&par, &DecoderOptions::default())?;
+    if sound::boxed(&mut Cursor::new(buf.clone())) && !crate::mp4::sound(&mut Cursor::new(buf.clone()), buf.len, buf.loaded() == 1.0)? { anyhow::bail!("broken"); }
+    let o = sound::open(Box::new(Cursor::new(buf)))?; let (rate, mut d) = (o.rate(), o.decoder()?); let sound::Opened { mut fmt, track: id, .. } = o; let dec = (rate / 11025).max(1) as usize;
     let mut out = Vec::with_capacity(11025 * 240); let (mut acc, mut n) = (0.0f32, 0usize); let mut sb: Option<SampleBuffer<f32>> = None;
     while let Ok(p) = fmt.next_packet() {
         if p.track_id() != id { continue; }
@@ -39,6 +35,13 @@ fn mono(buf: Arc<Buffer>) -> Result<(Vec<f32>, f32)> {
 fn spread(v: &[f32], n: usize) -> Vec<f32> { if v.is_empty() { return vec![0.0; n]; } (0..n).map(|i| { let a = i * v.len() / n; let b = ((i + 1) * v.len() / n).max(a + 1).min(v.len()); v[a.min(b - 1)..b].iter().sum::<f32>() / (b - a.min(b - 1)) as f32 }).collect() }
 fn level(v: Vec<f32>) -> Vec<u8> { let mut s = v.clone(); s.sort_by(f32::total_cmp); let (lo, hi) = (s[s.len() / 50], s[s.len() * 49 / 50]); v.iter().map(|x| ((x - lo) / (hi - lo).max(1e-6) * 255.0).clamp(0.0, 255.0) as u8).collect() }
 
+/// How far a song lies above -14 LUFS, near enough to bring files without a note about it to one level. Quiet passages do not count.
+pub fn level_of(x: &[f32], rate: f32) -> f32 {
+    let p: Vec<f32> = x.chunks((rate * 0.4) as usize).map(|c| c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).filter(|p| *p > 1e-7).collect(); let mean = |l: &mut dyn Iterator<Item = f32>| { let (mut s, mut n) = (0.0, 0); for v in l { s += v; n += 1; } s / n.max(1) as f32 };
+    let gate = mean(&mut p.iter().copied()) * 0.1; let m = mean(&mut p.iter().copied().filter(|v| *v > gate)); if m <= 0.0 { return 0.0; } 10.0 * m.log10() + 2.3 + 14.0
+}
+/// The same as `analyse`, with the level of the song.
+pub fn weigh(buf: Arc<Buffer>) -> Result<(Score, crate::ear::Trace, f32)> { let (x, rate) = mono(buf)?; Ok((measure(&x, rate), crate::ear::trace(&x, rate), level_of(&x, rate))) }
 /// Shape and tempo of a song, together with what is remembered of its sound.
 pub fn analyse(buf: Arc<Buffer>) -> Result<(Score, crate::ear::Trace)> { let (x, rate) = mono(buf)?; Ok((measure(&x, rate), crate::ear::trace(&x, rate))) }
 pub fn measure(x: &[f32], rate: f32) -> Score {

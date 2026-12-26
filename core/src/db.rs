@@ -39,6 +39,8 @@ impl Db {
             CREATE TABLE IF NOT EXISTS ears(id TEXT PRIMARY KEY,peaks BLOB NOT NULL,line BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS marks(k TEXT PRIMARY KEY,at INTEGER NOT NULL,v TEXT);
             CREATE TABLE IF NOT EXISTS uids(list INTEGER PRIMARY KEY,uid TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,id TEXT NOT NULL,size INTEGER NOT NULL,at INTEGER NOT NULL,dur INTEGER NOT NULL,gain REAL,no INTEGER NOT NULL,root TEXT NOT NULL) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS files_id ON files(id);
             CREATE INDEX IF NOT EXISTS plays_at ON plays(at);")?;
         if c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < 1 {
             // Playlist numbers are never given out twice. Start above every number that is still written down somewhere, and drop covers of lists that are gone.
@@ -100,7 +102,7 @@ impl Db {
     }
     /// A like is as old as the earliest day it is known from.
     pub fn since(&self, id: &str, at: i64) -> Result<()> { self.c.lock().execute("UPDATE likes SET at=MIN(at,?2) WHERE id=?1", params![id, at])?; Ok(()) }
-    fn list(&self, tail: &str, p: impl rusqlite::Params) -> Result<Vec<Track>> {
+    pub(crate) fn list(&self, tail: &str, p: impl rusqlite::Params) -> Result<Vec<Track>> {
         let c = self.c.lock(); let mut s = c.prepare_cached(&format!("SELECT {COLS} FROM tracks t {tail}"))?;
         let v = s.query_map(p, track)?.collect::<rusqlite::Result<_>>()?; Ok(v)
     }

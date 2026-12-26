@@ -6,7 +6,7 @@
 
 **把一首歌聽成一片夜空的音樂播放器**
 
-播放 YouTube Music 曲庫。用 Rust、Tauri 和 Svelte 寫成，Windows 可以用，Android、macOS 和 Linux 是測試版。
+播放 YouTube Music 曲庫，也播你電腦裡的音樂檔。用 Rust、Tauri 和 Svelte 寫成，Windows 可以用，Android、macOS 和 Linux 是測試版。
 
 [English](README.md) · 繁體中文
 
@@ -51,6 +51,7 @@
 
 ## 還有這些
 
+- **自己的檔案也能播。** 加入資料夾、把檔案拖進視窗，或在檔案總管直接開啟，支援 MP3、FLAC、WAV、AAC、ALAC、OGG、Opus 和 AIFF。收藏的歌如果你有檔案，就直接播檔案，不用連線。沒有封面的，程式會畫一張。電腦版才有。
 - **整包搬過來。** Google Takeout 的壓縮檔直接丟進來，CSV 或貼連結也行。壓縮檔裡的留言、搜尋和訂閱一律不讀。
 - **這是什麼歌？** 認得出身邊或電腦正在播的歌。沒認出來的錄音會留著，之後再試。哼歌可以找你自己收藏的歌。
 - **同步歌詞**，可以自己編輯，也能浮在桌面上，繁簡自動轉換。
@@ -73,7 +74,7 @@
 
 下載版預設使用 YouTube 官方的內嵌播放器。等化器、變速、交疊淡入，以及 Android 關螢幕後繼續播，都需要直接播放，可以在設定裡切換。Windows 和 Android 的下載版有同步功能。
 
-想自己建置的話，需要 Rust 1.96、Node 24 和 Bun，Windows 另外需要 WebView2。
+自己建置的版本預設就是直接播放。需要 Rust 1.96、Node 24 和 Bun，Windows 另外需要 WebView2。
 
 
     cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build

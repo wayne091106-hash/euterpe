@@ -26,7 +26,8 @@ impl Store {
 }
 impl Drop for Store { fn drop(&mut self) { if let Store::Disk { at: Some(p), .. } = self { let _ = std::fs::remove_file(p); } } }
 struct State { data: Store, loss: Option<Loss> }
-pub struct Buffer { state: Mutex<State>, more: Condvar, pub len: u64, away: AtomicBool }
+pub struct Buffer { state: Mutex<State>, more: Condvar, pub len: u64, away: AtomicBool, /// A file of the person's own, which is only read.
+    pub own: bool }
 
 impl Buffer {
     pub fn loss(&self) -> Option<Loss> { self.state.lock().loss }
@@ -35,12 +36,14 @@ impl Buffer {
     pub fn away(&self) -> bool { self.away.load(Relaxed) }
     pub fn loaded(&self) -> f32 { if self.len == 0 { 0.0 } else { self.state.lock().data.len() as f32 / self.len as f32 } }
     pub fn from_bytes(data: Vec<u8>) -> Arc<Self> { Self::of(Store::Mem(data)) }
-    fn of(data: Store) -> Arc<Self> { let len = data.len(); Arc::new(Self { state: Mutex::new(State { data, loss: None }), more: Condvar::new(), len, away: AtomicBool::new(false) }) }
+    fn of(data: Store) -> Arc<Self> { let len = data.len(); Arc::new(Self { state: Mutex::new(State { data, loss: None }), more: Condvar::new(), len, away: AtomicBool::new(false), own: false }) }
+    /// A file of the person's own. It stays where it is and is read from there.
+    pub fn file(p: &Path) -> io::Result<Arc<Self>> { let file = std::fs::File::open(p)?; let len = file.metadata()?.len(); Ok(Arc::new(Self { state: Mutex::new(State { data: Store::Disk { file, len, at: None }, loss: None }), more: Condvar::new(), len, away: AtomicBool::new(false), own: true })) }
     /// Runs as long as someone else holds the buffer; when the last reader is gone, so is the download.
     pub fn fetch(agent: ureq::Agent, url: String, len: u64, cache: Option<PathBuf>) -> Arc<Self> {
         static N: AtomicU32 = AtomicU32::new(0);
         let disk = || { let p = cache.as_ref().filter(|_| len > BIG)?.with_extension(format!("long{}.part", N.fetch_add(1, Relaxed))); let file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&p).ok()?; Some(Store::Disk { file, len: 0, at: Some(p) }) };
-        let b = Arc::new(Self { state: Mutex::new(State { data: disk().unwrap_or_else(|| Store::Mem(Vec::with_capacity(len.min(BIG) as usize))), loss: None }), more: Condvar::new(), len, away: AtomicBool::new(false) });
+        let b = Arc::new(Self { state: Mutex::new(State { data: disk().unwrap_or_else(|| Store::Mem(Vec::with_capacity(len.min(BIG) as usize))), loss: None }), more: Condvar::new(), len, away: AtomicBool::new(false), own: false });
         let me = b.clone();
         std::thread::Builder::new().name("fetch".into()).stack_size(512 << 10).spawn(move || {
             match me.download(&agent, &url) { Err(l) => me.state.lock().loss = Some(l), Ok(()) => if let Some(p) = cache { let _ = me.save(&p); } }
