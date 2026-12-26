@@ -1,75 +1,84 @@
+<div align="center">
+
+<img src="docs/pictures/icon.png" width="96" alt="">
+
 # Euterpe
 
-A music player for the YouTube Music catalogue. Rust core, Tauri 2 shell, Svelte 5 interface.
+**A music player where the song is a night sky.**
 
-## What it does
+Plays the YouTube Music catalogue. Rust, Tauri and Svelte. Windows today, Android close behind.
 
-- Search, library, playlists, radio, charts, import from YouTube Music, CSV and other services.
-- Recommendations made on this device from what was played, finished, skipped and liked. Every suggestion says why, and a song or singer can be ruled out.
-- Seven player themes that follow the song. In *Field* every song you have played is a star: point at one to see when, press it to hear it again.
-- Now and then a song you may like between those of your own lists, as often as you choose or never.
-- One library on all your devices through your own Google Drive, and going on with a song where another device stopped.
-- Queues that end at a chosen minute, run from slow to fast, follow the covers' colours, play only the choruses, or lead from one song to another.
-- A page of likely favourites with the reasons, drawn from how each song is listened to and sharpened by choosing between two songs.
-- Import that skips songs it already knows, adds several pasted links at once and offers a song link that was just copied.
-- A Google Takeout archive can be dropped in as it is. Playlists and plays are taken with their dates; comments, searches and subscriptions are never read. Songs an earlier import got wrong are listed for removal. Lists that hold names only are matched by title, singer, version and language, and a search the service puts off is waited for.
-- Synchronised lyrics with an editor, desktop lyrics, a recogniser, sleep timer, equaliser, own start and end marks, speed without a change of pitch.
-- Requests from guests' phones, mixtapes, title chains and a guessing game.
-- Traditional and Simplified Chinese, English and Japanese.
+English · [繁體中文](README.zh-TW.md)
 
-## Layout
+</div>
 
-| Path | What it holds |
-|---|---|
-| `core/` | Catalogue client, library database, sound engine, lyrics, recogniser, recommendations. No interface code. |
-| `app/` | The Tauri shell: windows, tray, media keys, queue and player, sign-in, desktop lyrics, guest requests. |
-| `ui/` | The interface. `pages/` are screens, `parts/` are shared pieces, `worlds/` are the drawn player themes, `lib/` holds state, words and helpers. |
-| `docs/release.md` | How to publish and how automatic updates work. |
-| `docs/design/agreed.md` | The design rules every screen follows. |
+<img src="docs/pictures/field.webp" width="100%" alt="The Field theme: star trails turning over an open-air screen while the song plays">
 
-## Build
+<p align="center"><sub>One song from start to end, sped up. The bright star is the seek bar: take hold of it and drag. The others are songs you have played, so your sky fills up as you listen. Click a star to hear that song again.</sub></p>
 
-Needs Rust 1.96, Node 24, Bun and, on Windows, the WebView2 runtime.
+## Seven places to listen
+
+Each theme shows how far the song has come in its own way, and by default the player picks one to suit the song. Most come in a light and a dark version.
+
+<table>
+<tr><td width="50%"><img src="docs/pictures/sail.webp" alt="Tide: the water rises as the song goes on"></td><td width="50%"><img src="docs/pictures/eclipse.webp" alt="Eclipse: crescents of light through the leaves"></td></tr>
+<tr><td align="center"><sub>Tide: the water rises as the song goes on</sub></td><td align="center"><sub>Eclipse: crescents of light through the leaves</sub></td></tr>
+<tr><td><img src="docs/pictures/rain.webp" alt="Shower: the rain passes by the end"></td><td><img src="docs/pictures/dome.webp" alt="Dome: sunlight wanders across the wall"></td></tr>
+<tr><td align="center"><sub>Shower: the rain passes by the end</sub></td><td align="center"><sub>Dome: sunlight wanders across the wall</sub></td></tr>
+<tr><td><img src="docs/pictures/roof.webp" alt="Skylight: seen from above, shadows turn with the hour"></td><td><img src="docs/pictures/plain.webp" alt="Plain: when you only want the cover"></td></tr>
+<tr><td align="center"><sub>Skylight: seen from above, shadows turn with the hour</sub></td><td align="center"><sub>Plain: when you only want the cover</sub></td></tr>
+</table>
+
+## It learns from how you listen
+
+What you finish, skip, replay and save all count, and it is worked out on your own computer. Every suggestion says why it is there, and you can rule out a song or a singer for good. Playing your own lists, it can slip in a song you have not saved yet, as often as you like or never.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/home-light.webp">
+  <img src="docs/pictures/home-dark.webp" width="100%" alt="The home page: what plays now and what comes next, along a line of clock time">
+</picture>
+
+## Your music, drawn
+
+Every song keeps the colours of its cover, so a playlist looks like itself and a month of listening has a shape.
+
+<img src="docs/pictures/recap.webp" width="100%" alt="The recap page: a month of listening as stacked colours">
+
+<table>
+<tr><td width="50%"><img src="docs/pictures/library.webp" alt="Library"></td><td width="50%"><img src="docs/pictures/playlists.webp" alt="Playlists"></td></tr>
+<tr><td align="center"><sub>Library</sub></td><td align="center"><sub>Playlists</sub></td></tr>
+</table>
+
+## And also
+
+- **Bring everything along.** Drop in a Google Takeout archive as it is, or a CSV, or paste links. Comments, searches and subscriptions in the archive are never read.
+- **What is this song?** Recognises what is playing around you or on the computer. A recording it could not place is kept for another try. Humming searches your own songs.
+- **Lyrics in time**, with an editor and a version that floats on the desktop. Traditional and Simplified Chinese are converted for you.
+- **Queues with a plan.** End at 23:00 sharp, build from slow to fast, follow the colours of the covers, or play only the choruses.
+- **Friends can ask for songs** from their phones on the same Wi-Fi, no app needed.
+- **One library on every device** through a hidden folder in your own Google Drive. There is no server of ours.
+- **Quiet when hidden.** In the tray it takes 36 to 49 MB and no processor time.
+- English, 繁體中文, 简体中文, 日本語.
+
+## Get it
+
+There are no downloads yet, so for now you build it yourself. You need Rust 1.96, Node 24 and Bun, plus WebView2 on Windows.
+
 
     cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
     cd ../app && ../ui/node_modules/.bin/tauri build
 
-On Windows, build in a folder with a short path, or set `CARGO_TARGET_DIR` to one: the linker stops at 260 characters.
+| | |
+|---|---|
+| Windows 10 and 11 | Works, and is where it is used daily. |
+| Android | Runs on an emulator. Not tried on a phone yet. |
+| macOS, Linux, iOS | The shared code compiles. Nobody has run it yet. If you do, please open an issue. |
 
-For work on the interface, run `npx vite --port 4792` in `ui/` and start the app with
-`TAURI_CONFIG='{"build":{"devUrl":"http://127.0.0.1:4792"}}' cargo run`. The official player refuses many songs
-when the page comes from an IP address, so test it with the packaged interface.
+More on building, testing, playback and memory use: [docs/development.md](docs/development.md). Releases and sync keys: [docs/release.md](docs/release.md).
 
-## Test
+## Good to know
 
-    cargo test -p euterpe-core --lib
-    cargo run -p euterpe-core --example titles <file>    # how upload titles are read
-    cargo run -p euterpe-core --bin cli -- eval <library.db>  # recommendation measurements
-    cargo run -p euterpe-core --bin cli -- ahead <library.db> # guesses later saves from earlier ones
-
-`EUTERPE_DATA` points the app at another data folder.
-
-Syncing can be tried without Google. Build with `--features fake`, start `cargo run -p euterpe-core --features fake --example
-fake_drive`, and run two copies with `EUTERPE_CLOUD=http://127.0.0.1:9777` and different data folders. Such a copy
-does not open the browser: it names the page as `ask.test` in the answer of `cloud`, and opening that signs it in. For the code on
-a phone, `http://127.0.0.1:9777/agree` stands for the person's consent. For the real service see `docs/release.md`.
-
-## Playback
-
-Two ways, chosen per song:
-
-- **Direct:** the sound is decoded here. Equaliser, speed, crossfade, waveforms and gapless playback need this.
-- **Official player:** YouTube's own embedded player, visible whenever it plays. With `official` on it is shown whole and nothing
-  lies over it. Otherwise the song's cover stands in front for about four seconds after a start or a jump, and narrow places
-  crop the sides of the picture.
-
-If the service declines direct sound, the app uses the official player for the next twelve hours. It does not try to get
-around that. Direct playback is not covered by YouTube's terms of service. A build for an app store should set
-`official` to true and keep it there.
-
-## Privacy
-
-Listening history, ratings and lyrics stay in the local database, together with a short log of errors. With syncing on,
+**Privacy.** Listening history, ratings and lyrics stay in the local database, together with a short log of errors. With syncing on,
 liked songs, playlists, plays, three taste settings and the current queue are also kept in a hidden folder of the
 person's own Google Drive, which only this program can open. There is no server of ours in between. Permission
 for it is given in the person's own browser on a computer, and in the system's account window on a phone, which then keeps it; without
@@ -80,51 +89,19 @@ kept on this device so it can be tried again later, and can be deleted on the re
 device only. Guest requests are served on the home network only, under a random address that ends
 with the session. Lyrics come from LRCLIB; the song name and artist are sent there.
 
-## Platforms
+**Not affiliated.** Euterpe is an independent project. It is not affiliated with or endorsed by Google, YouTube, Shazam or LRCLIB, whose names
+belong to their owners. It hosts no music. Each person is responsible for following the terms of the services they use with it. Direct playback is not covered by YouTube's terms of service; the player can also be set to use YouTube's own embedded player only.
 
-| Platform | State |
-|---|---|
-| Windows 10 and 11 | Built and tested. |
-| Android | Built and run on an emulator with Android 16: import, search, both ways of playing, lyrics, the drawn player themes and the back button. The music goes on in the background, with controls on the lock screen, in the notification and on headsets; tested for minutes in deep sleep, after long pauses and with the page's process taken away. Songs that need the official player are skipped while the app is out of sight. Not yet run on a phone. |
-| macOS, Linux | The code is shared and passes the compiler. Never linked or run, see `docs/release.md`. |
-| iOS | Passes the compiler. Needs a Mac and an Apple signing account. |
-
-## Resource use
-
-Private working set of all processes of the Windows release, 1280x820 at 150 %, 358 liked songs, version 0.4.1:
-
-| State | Memory | Processor |
-|---|---|---|
-| Window closed, in the tray | 36 to 49 MB | 0 % |
-| Home, paused | 370 to 380 MB | 1 to 2 % of one core |
-| Home, official player playing | 660 to 680 MB | 25 to 33 % of one core |
-| Library, official player playing | 595 to 605 MB | 19 to 30 % of one core |
-| Large player with the official player | 500 to 590 MB | 38 to 56 % of one core, by theme |
-| Minimised, official player playing | 140 to 190 MB | 30 to 40 % of one core |
-
-The rows for the tray, the large player and the minimised window were measured with 0.4.0 on another day; the browser part varies
-by up to 100 MB between days.
-
-The program itself takes 18 to 38 MB, and levels off near 80 MB after two hundred quick song changes. A sweep every minute
-hands idle memory back to the system. The interface stops drawing while the window is minimised. The rest is WebView2 and,
-while it plays, YouTube's embedded player. Limits on graphics memory given to the browser made no difference.
-
-## Not affiliated
-
-Euterpe is an independent project. It is not affiliated with or endorsed by Google, YouTube, Shazam or LRCLIB, whose names
-belong to their owners. It hosts no music. Each person is responsible for following the terms of the services they use with it.
-
-## Third-party work
-
-The fingerprint in `core/src/recognize.rs` follows [ShazamAPI](https://github.com/Numenorean/ShazamAPI), which credits
+**Third-party work.** The fingerprint in `core/src/recognize.rs` follows [ShazamAPI](https://github.com/Numenorean/ShazamAPI), which credits
 [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0) as its source. The typefaces in `ui/` are under the SIL Open Font
 License 1.1, and the decoder `symphonia` is under the MPL 2.0.
-
 
 Simplified and traditional lyrics are converted with `ferrous-opencc` (Apache-2.0), which carries the OpenCC
 dictionaries (Apache-2.0). The other packages are named in `Cargo.lock` and
 `ui/bun.lock`; each carries its own licence.
 
-## Licence
+**How it was made.** Designed and directed by one person, with the code written together with an AI assistant, Claude.
 
-GNU General Public License, version 3. See [LICENSE](LICENSE).
+**Pictures.** They show a demo library: classical titles, drawn covers and invented listening history.
+
+**Licence.** GNU General Public License, version 3. See [LICENSE](LICENSE).
