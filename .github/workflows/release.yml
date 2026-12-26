@@ -1,0 +1,128 @@
+# Tests every push. A tag such as v0.3.1 also builds installers and drafts a release.
+# Updates and the Android package need keys of their own; without them those parts are left out. See docs/release.md.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
+        shell: bash
+      - run: cargo test -p euterpe-core --locked
+      - run: cargo check -p euterpe --locked
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag and the program carry the same version
+        run: test "v$(python3 -c "import json;print(json.load(open('app/tauri.conf.json'))['version'])")" = "$GITHUB_REF_NAME"
+      - run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes
+
+  installers:
+    needs: draft
+    permissions: { contents: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, bundles: nsis }
+          - { os: macos-latest, bundles: 'app,dmg' }
+          - { os: ubuntu-22.04, bundles: 'appimage,deb' }
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/t
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+      EUTERPE_GOOGLE_ID: ${{ vars.EUTERPE_GOOGLE_ID }}
+      EUTERPE_GOOGLE_SECRET: ${{ secrets.EUTERPE_GOOGLE_SECRET }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+      - run: cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
+        shell: bash
+      - name: Where updates come from
+        shell: bash
+        run: |
+          if [ -n "$UPDATER_PUBKEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            printf '{"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/latest/download/latest.json"]}}}' "$UPDATER_PUBKEY" "$GITHUB_REPOSITORY" > app/updates.json
+          else
+            echo '{}' > app/updates.json
+          fi
+      - run: cd app && ../ui/node_modules/.bin/tauri build --bundles ${{ matrix.bundles }} --config updates.json
+        shell: bash
+      - name: Add the installers to the draft
+        shell: bash
+        run: |
+          find t/release/bundle -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
+
+  updates:
+    if: vars.UPDATER_PUBKEY != ''
+    needs: installers
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release download "$GITHUB_REF_NAME" --pattern '*.sig' --dir signatures
+      - run: python3 .github/latest.py signatures "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > latest.json
+      - run: gh release upload "$GITHUB_REF_NAME" latest.json --clobber
+
+  android:
+    if: vars.ANDROID_KEY_ALIAS != ''
+    needs: draft
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NDK: 28.2.13676358
+      EUTERPE_GOOGLE_TV_ID: ${{ vars.EUTERPE_GOOGLE_TV_ID }}
+      EUTERPE_GOOGLE_TV_SECRET: ${{ secrets.EUTERPE_GOOGLE_TV_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK" >/dev/null
+      - run: rustup target add aarch64-linux-android
+      - run: cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
+      - run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/$NDK" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang" CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++" AR_aarch64_linux_android="$bin/llvm-ar"
+          cd app && ../ui/node_modules/.bin/tauri android build --apk --target aarch64 --ci
+      - name: Sign and add to the draft
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.jks"
+          apk="$(find app/gen/android/app/build/outputs/apk -name '*unsigned.apk' | head -1)"; out="Euterpe_${GITHUB_REF_NAME#v}_arm64.apk"; tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -P 16 -f 4 "$apk" "$out"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.jks" --ks-key-alias "$ALIAS" --ks-pass env:KS_PASS "$out"
+          rm "$RUNNER_TEMP/key.jks"; gh release upload "$GITHUB_REF_NAME" "$out" --clobber

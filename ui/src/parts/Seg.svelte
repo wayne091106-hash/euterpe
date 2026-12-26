@@ -1,0 +1,11 @@
+<script>
+  // A choice among a few words. The point travels to the chosen one.
+  import { ui } from '../lib/store.svelte.js'; let { list, value, onpick, label = '', disabled = false, nav = false } = $props(); let el = $state(), at = $state.raw(null), ready = $state(false)
+  const put = () => { const b = el?.querySelector('.is'); if (!b) return at = null; const n = [b.offsetLeft + b.offsetWidth / 2, b.offsetTop + b.offsetHeight]; if (!at || n.some((v, i) => v !== at[i])) at = n }
+  $effect(() => { value; list; ui.lang; if (!el) return; put(); const o = new ResizeObserver(put); o.observe(el); const r = requestAnimationFrame(() => requestAnimationFrame(() => ready = true)); return () => { o.disconnect(); cancelAnimationFrame(r) } })
+  const key = e => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d || nav) return; e.preventDefault(); e.stopPropagation(); const i = (list.findIndex(x => x[0] === value) + d + list.length) % list.length; onpick(list[i][0]); el.children[i + 1]?.focus() }
+</script>
+<div class={['seg', nav && 'nv']} role={nav ? 'navigation' : 'radiogroup'} tabindex="-1" aria-label={label} bind:this={el} onkeydown={key}><i class:ready class:no={!at} style:transform="translate({at?.[0] ?? 0}px,{at?.[1] ?? 0}px)"></i>{#each list as [k, w] (k)}<button class:is={value === k} role={nav ? null : 'radio'} aria-checked={nav ? null : value === k} aria-current={nav && value === k ? 'page' : null} tabindex={nav || value === k ? 0 : -1} {disabled} onclick={() => onpick(k)} data-w={w}>{w}</button>{/each}</div>
+<style>.seg{position:relative;display:inline-flex;flex-wrap:wrap;gap:0 28px;max-width:100%}i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--hot);pointer-events:none}.no{opacity:0}.ready{transition:transform .5s var(--sp),opacity .2s}button{position:relative;height:44px;font-size:15px;color:var(--ink2);white-space:nowrap;text-align:center;transition:color .2s}
+  /* The bold word is as wide as the plain one, so nothing moves when it is chosen. */
+  button:after{content:attr(data-w);display:block;height:0;overflow:hidden;visibility:hidden;font-weight:600}button:hover{color:var(--ink)}.is{color:var(--ink);font-weight:600}.nv button{font-size:16px}.nv i{top:-9px;left:-3px;width:6px;height:6px}@media(max-width:1060px){.nv{gap:0 20px}}</style>

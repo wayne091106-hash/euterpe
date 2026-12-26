@@ -1,0 +1,9 @@
+<resources>
+    <string name="playback">Playback</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="prev">Previous</string>
+    <string name="like">Like</string>
+    <string name="unlike">Unlike</string>
+</resources>

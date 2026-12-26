@@ -1,0 +1,8 @@
+<script>
+  // Window buttons. They stay on top of every page and of the open player, in a colour that reads on what lies under them.
+  import { getCurrentWindow } from '@tauri-apps/api/window'; import Icon from './Icon.svelte'; import { s, t, invoke } from '../lib/store.svelte.js'; let { over = false } = $props(); const W = getCurrentWindow()
+  const ink = $derived(!over || s.world === 'plain' ? null : '#fff')
+  const own = $derived(over && s.cap && s.world !== 'plain' ? s.cap.split(',') : [])
+</script>
+<div class="win" class:over={!!ink} style:color={ink}><button style:color={own[0]} aria-label={t('mini')} onclick={() => invoke('shape', { mode: 'mini' })}><Icon n="mini" /></button><button style:color={own[1]} aria-label={t('w_min')} onclick={() => W.minimize()}><Icon n="min" /></button><button style:color={own[2]} aria-label={t('w_max')} onclick={() => W.toggleMaximize()}><Icon n="max" /></button><button class="x" style:color={own[3]} aria-label={t('close')} onclick={() => W.close()}><Icon n="close" /></button></div>
+<style>.win{position:fixed;top:0;right:0;z-index:70;display:flex;color:var(--ink2);transition:color .2s}.over button:not([style*="26, 29, 34"]):not([style*="1a1d22"]) :global(svg){filter:drop-shadow(0 0 2px rgb(5 7 14/.6))}button{width:44px;height:64px;display:grid;place-items:center}button :global(svg){transition:transform .5s var(--sp)}button:hover{color:var(--ink)}button:active :global(svg){transform:scale(.8)}.win button:before{content:"";position:absolute;width:32px;height:32px;border-radius:50%;z-index:-1;transition:background-color .2s}button:hover:before{background:rgb(128 128 140/.24)}.x:hover{color:#fff!important}.x:hover:before{background:#c42b1c;color:#fff!important}.win :global(svg){width:15px;height:15px}</style>

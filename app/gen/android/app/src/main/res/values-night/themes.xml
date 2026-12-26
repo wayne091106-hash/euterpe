@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.euterpe" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- The colour of the dark interface, so that nothing flashes at the start. -->
+        <item name="android:windowBackground">#131A23</item>
+    </style>
+</resources>

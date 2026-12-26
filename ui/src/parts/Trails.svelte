@@ -1,0 +1,23 @@
+<script>
+  // Every saved song is one star trail around the same pole. The ways in are lines that bend into them, and a song that arrives draws a new one.
+  import { untrack } from 'svelte'; import { s, dark } from '../lib/store.svelte.js'; import { hues, want, ink } from '../lib/hues.svelte.js'; import { calm } from '../lib/spring.js'
+  // `lines`: where the ways run, in window px from the top; `x0` where they begin; `at` how far the first one has come, 0..1
+  let { list = [], fresh = [], lines = [], x0 = 0, pole = [0, 0], at = null } = $props(); let cv = $state(), W = $state(innerWidth), H = $state(innerHeight), path = $state(), dot = $state.raw(null), len = $state(1), raf, born = new Map()
+  const rnd = i => { const v = Math.sin(i * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v) }, R = $derived(lines.map(y => pole[1] - y)), ring = i => { let r = 22 + i * Math.min(2.1, 760 / Math.max(1, list.length)) + rnd(i) * 2; for (const q of R) if (Math.abs(q - r) < 7) r = q + (r < q ? -7 : 7); return r }
+  function arc(g, i, colour, k = 1) { const r = ring(i), a = -Math.PI / 2 + .06 + rnd(i + .3) * 2.5, l = (.1 + rnd(i + .7) * .36) * k, n = 8; g.strokeStyle = colour; g.lineWidth = 1.2 + rnd(i + .9); for (let j = 0; j < n; j++) { g.globalAlpha = (j + 1) / n * (.5 + rnd(i + .5) * .4); g.beginPath(); g.arc(pole[0], pole[1], r, a + l * j / n, a + l * (j + 1.08) / n); g.stroke() } }
+  function draw(now = performance.now()) {
+    raf = 0; if (!cv) return; const d = Math.min(2, devicePixelRatio), g = cv.getContext('2d'); if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d) }
+    g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); const isDark = dark(), css = getComputedStyle(cv), plain = css.getPropertyValue('--ink2'), hot = css.getPropertyValue('--hot'); list.forEach((x, i) => arc(g, i, hues.has(x.id) ? ink(x.id, isDark) : plain))
+    let busy = false; [...born].forEach(([, t], i) => { const k = calm() ? 1 : Math.min(1, (now - t) / 900); if (k < 1) busy = true; arc(g, list.length + i, hot, 1 - (1 - k) ** 3) }); if (busy) raf = requestAnimationFrame(draw)
+  }
+  const ask = () => raf ||= requestAnimationFrame(draw)
+  $effect(() => { untrack(() => want(list.slice(0, 260))) }); $effect(() => { list; pole; R; W; H; cv; s.pig; ask() }); $effect(() => { hues.size; const k = setTimeout(ask, 240); return () => clearTimeout(k) })
+  $effect(() => { for (const x of fresh) if (!born.has(x.id)) born.set(x.id, performance.now()); while (born.size > 500) born.delete(born.keys().next().value); ask() })
+  $effect(() => () => cancelAnimationFrame(raf))
+  const way = r => `M${x0} ${pole[1] - r}H${pole[0]}A${r} ${r} 0 0 1 ${pole[0]} ${pole[1] + r}`
+  // The part of the way that can be seen is the whole of the progress: it ends where the trail sinks below the horizon.
+  $effect(() => { const p = path, a = at, r = R[0]; if (!p || a === null || !r) { dot = null; return } len = Math.max(1, Math.max(0, pole[0] - x0) + r * (Math.PI / 2 + Math.asin(Math.max(-1, Math.min(1, (H - 150 - pole[1]) / r))))); const q = p.getPointAtLength(len * a); dot = [q.x, q.y] })
+</script>
+<svelte:window bind:innerWidth={W} bind:innerHeight={H} />
+<div class="tr" aria-hidden="true"><canvas bind:this={cv}></canvas><svg>{#each R as r, i (i)}<path class="to" d={way(r)} {@attach e => { if (!i) { path = e; return () => path = null } }} />{/each}{#if at !== null && R[0]}<path class="done" d={way(R[0])} style:stroke-dasharray="{len * at} 99999" />{/if}</svg>{#each lines as y, i (i)}{#if at === null}<i class="st" style:transform="translate({x0}px,{y}px)"></i>{/if}{/each}{#if dot}<i class="pt" style:transform="translate({dot[0]}px,{dot[1]}px)"></i>{/if}</div>
+<style>.tr{position:fixed;inset:0;z-index:-1;pointer-events:none;animation:tr .9s .35s backwards}@keyframes tr{from{opacity:0}}canvas,svg{position:absolute;inset:0;width:100%;height:100%;-webkit-mask:linear-gradient(#000 calc(100% - 190px),transparent calc(100% - 118px));mask:linear-gradient(#000 calc(100% - 190px),transparent calc(100% - 118px))}path{fill:none;stroke-width:2;stroke-linecap:round}.to{stroke:var(--dot);stroke-dasharray:0 8}.done{stroke:var(--hot);stroke-linecap:butt;transition:stroke-dasharray .8s var(--sm)}i{position:absolute;left:0;top:0}i:before{content:"";position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%}.st:before{background:var(--g1);box-shadow:inset 0 0 0 1.5px var(--ink2),0 0 0 4px var(--g1)}.pt{transition:transform .8s var(--sm)}.pt:before{background:var(--hot);box-shadow:0 0 22px 6px color-mix(in oklab,var(--hot) 45%,transparent)}</style>

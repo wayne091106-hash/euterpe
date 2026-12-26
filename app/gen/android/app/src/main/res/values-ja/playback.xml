@@ -1,0 +1,9 @@
+<resources>
+    <string name="playback">再生</string>
+    <string name="play">再生</string>
+    <string name="pause">一時停止</string>
+    <string name="next">次の曲</string>
+    <string name="prev">前の曲</string>
+    <string name="like">お気に入り</string>
+    <string name="unlike">お気に入りを解除</string>
+</resources>

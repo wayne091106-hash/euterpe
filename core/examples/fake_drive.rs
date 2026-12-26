@@ -1,0 +1,2 @@
+//! A stand-in for Google on this computer, so that two copies of the program can be tried against each other.
+fn main() { let (p, d) = euterpe_core::cloud::fake::serve(std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(9777)); println!("{p}"); let mut n = 0; loop { std::thread::sleep(std::time::Duration::from_millis(500)); let d = d.lock().unwrap(); for c in &d.calls[n..] { println!("{c}"); } n = d.calls.len(); } }

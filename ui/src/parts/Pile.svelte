@@ -1,0 +1,15 @@
+<script>
+  // The whole collection standing in a row, seen along its length. `at` is the front picture and may be a fraction.
+  import Pic from './Pic.svelte'; import { ui, t, wide } from '../lib/store.svelte.js'; import { script } from '../lib/i18n.js'; import { song, quiet } from '../lib/hand.js'
+  let { list, at, onat, onplay } = $props(); let W = $state(880), H = $state(280); const N = 13
+  const base = $derived(H - 44), shown = $derived.by(() => { const o = [], a = Math.floor(at); for (let i = Math.max(0, a - 1); i < Math.min(list.length, a + N); i++) o.push(i); return o }), front = $derived(list[Math.max(0, Math.min(list.length - 1, Math.round(at)))])
+  const style = i => { const d = i - at, h = base - 4; if (d < 0) return `transform:translate3d(${d * 420}px,${-d * 10}px,0) scale(${1 - d * .04});opacity:${Math.max(0, 1 + d * 1.4)};z-index:${100 - i + Math.floor(at)}`; const k = 1 / (1 + d * .17), x = (1 - k) * (W - 60) * 1.32, y = -(1 - k) * h * .36; return `transform:translate3d(${x}px,${y}px,0) scale(${k});opacity:${Math.min(1, (N - 1 - d) * .8)};z-index:${100 - i + Math.floor(at)};--dim:${Math.min(.62, d * .075)}` }
+  function wheel(e) { e.preventDefault(); onat(at + Math.sign(e.deltaY || e.deltaX) * 1, true) } const w = el => { el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel) }
+  function drag(e) { if (e.button) return; const x0 = e.clientX, a0 = at; let moved = false; const mv = q => { const d = q.clientX - x0; if (Math.abs(d) > 5) moved = true; if (moved) onat(a0 - d / 60) }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (moved) { stop = performance.now() + 60; onat(Math.round(at), true) } }; addEventListener('pointermove', mv); addEventListener('pointerup', up) }
+  let stop = 0; const click = i => { if (quiet() || performance.now() < stop) return; if (Math.abs(i - at) < .6) onplay(i); else onat(i, true) }
+</script>
+<div class="pile" bind:clientWidth={W} bind:clientHeight={H} {@attach w} onpointerdown={drag} role="presentation">
+  {#each shown as i (list[i].id)}<button class="c" style="height:{base - 4}px;bottom:44px;{style(i)}" tabindex="-1" onclick={() => click(i)} aria-label={list[i].name} {@attach song(list[i])}><Pic track={list[i]} h={base - 4} size={i - at < 3 ? 640 : 240} r={22} eager /></button>{/each}
+  {#if front}<p><b class="cut" lang={script(front.name, ui.lang)}>{front.name}</b><span class="cut">{front.by}</span></p>{/if}
+</div>
+<style>.pile{position:relative;isolation:isolate;height:100%;overflow:hidden;touch-action:pan-y;margin-right:calc(var(--e)*-1)}.c{position:absolute;left:0;transform-origin:0 100%;will-change:transform}.c :global(.pic){box-shadow:8px 6px 30px rgb(var(--shade)/.34)}.c:after{content:"";position:absolute;inset:0;background:var(--g1);opacity:var(--dim,0);border-radius:3px}.c:hover:after{opacity:calc(var(--dim,0)*.4)}p{position:absolute;left:0;bottom:6px;display:flex;gap:14px;align-items:baseline;max-width:70%;z-index:200;line-height:28px}b{font-size:18px;font-weight:500}p span{color:var(--ink2);font-size:14px}</style>
