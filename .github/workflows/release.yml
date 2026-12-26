@@ -54,6 +54,7 @@ jobs:
       EUTERPE_GOOGLE_ID: ${{ vars.EUTERPE_GOOGLE_ID }}
       EUTERPE_GOOGLE_SECRET: ${{ secrets.EUTERPE_GOOGLE_SECRET }}
       GH_TOKEN: ${{ github.token }}
+      EUTERPE_OFFICIAL: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -73,6 +74,19 @@ jobs:
           fi
       - run: cd app && ../ui/node_modules/.bin/tauri build --bundles ${{ matrix.bundles }} --config updates.json
         shell: bash
+      - name: Start the program and see that it stays up
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export EUTERPE_DATA="$RUNNER_TEMP/try"; mkdir -p "$EUTERPE_DATA"
+          if [ "$RUNNER_OS" = macOS ]; then "$(ls -d t/release/bundle/macos/*.app | head -1)/Contents/MacOS/euterpe" > try.log 2>&1 &
+          else sudo apt-get install -y xvfb imagemagick >/dev/null; export DISPLAY=:9; Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2; DISPLAY=:9 t/release/euterpe > try.log 2>&1 & fi
+          app=$!; sleep 25
+          if [ "$RUNNER_OS" = macOS ]; then screencapture -x try.png || true; else import -window root try.png || true; fi
+          cat try.log; ls -la "$EUTERPE_DATA"; kill -0 $app; kill $app
+      - if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with: { name: 'start-${{ runner.os }}', path: 'try.*', if-no-files-found: ignore }
       - name: Add the installers to the draft
         shell: bash
         run: |
@@ -98,6 +112,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NDK: 28.2.13676358
+      EUTERPE_OFFICIAL: '1'
       EUTERPE_GOOGLE_TV_ID: ${{ vars.EUTERPE_GOOGLE_TV_ID }}
       EUTERPE_GOOGLE_TV_SECRET: ${{ secrets.EUTERPE_GOOGLE_TV_SECRET }}
     steps:

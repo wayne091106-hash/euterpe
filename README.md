@@ -6,7 +6,7 @@
 
 **A music player where the song is a night sky.**
 
-Plays the YouTube Music catalogue. Rust, Tauri and Svelte. Windows today, Android close behind.
+Plays the YouTube Music catalogue. Rust, Tauri and Svelte. Windows, with previews for Android, macOS and Linux.
 
 English · [繁體中文](README.zh-TW.md)
 
@@ -62,17 +62,22 @@ Every song keeps the colours of its cover, so a playlist looks like itself and a
 
 ## Get it
 
-There are no downloads yet, so for now you build it yourself. You need Rust 1.96, Node 24 and Bun, plus WebView2 on Windows.
+**[Download the latest version](https://github.com/wayne091106-hash/euterpe/releases/latest)**
+
+| | |
+|---|---|
+| Windows 10 and 11 | `x64-setup.exe`. Used daily. The installer has no paid certificate, so Windows may ask once: *More info*, then *Run anyway*. |
+| Android 8 and later | `arm64.apk`. Preview: runs on an emulator, not tried on a phone yet. |
+| macOS on Apple silicon | `aarch64.dmg`. Preview: builds and starts on a test machine, nobody has used it yet. |
+| Linux | `.AppImage` or `.deb`. Preview, the same as macOS. |
+
+The downloads start with YouTube's own embedded player. The equaliser, speed, crossfade and, on Android, music with the screen off need direct playback, which is a switch in the settings. Syncing is in the Windows and Android downloads.
+
+To build it yourself you need Rust 1.96, Node 24 and Bun, plus WebView2 on Windows.
 
 
     cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
     cd ../app && ../ui/node_modules/.bin/tauri build
-
-| | |
-|---|---|
-| Windows 10 and 11 | Works, and is where it is used daily. |
-| Android | Runs on an emulator. Not tried on a phone yet. |
-| macOS, Linux, iOS | The shared code compiles. Nobody has run it yet. If you do, please open an issue. |
 
 More on building, testing, playback and memory use: [docs/development.md](docs/development.md). Releases and sync keys: [docs/release.md](docs/release.md).
 

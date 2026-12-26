@@ -39,7 +39,8 @@ struct Inner {
     stand: Option<Track>,
     /// Where the current song should end, when only part of it is wanted.
     stop: Option<u64>, soft: bool, medley: bool, /// The queue is one of the person's own lists and may have songs woven in, counted from the entry with this number.
-    woven: Option<u64>, weaving: bool, /// Rises when songs are to be woven in anew, so that a round begun before stops.
+    woven: Option<u64>, /// Songs of the person's own heard since the last one from outside, before the queue was replaced.
+    since: usize, weaving: bool, /// Rises when songs are to be woven in anew, so that a round begun before stops.
     weft: u64, until: Option<Until>, undo: Vec<Mark>, marks: u64,
 }
 /// The queue as it was before a change.
@@ -74,7 +75,7 @@ pub struct Settings { pub volume: f32, pub speed: f64, /// Let the pitch follow 
     pub weave: u8, pub tray: bool, pub cache_mb: u64, pub push_likes: bool, /// Offer songs whose YouTube address was copied.
     pub copied: bool, pub official: bool, /// Lyrics in the reader's own Chinese writing.
     pub script: bool, pub ui: Value }
-impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, official: false, script: true, ui: json!({}) } } }
+impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, /* Published installers start with YouTube's own player. */ official: option_env!("EUTERPE_OFFICIAL").is_some(), script: true, ui: json!({}) } } }
 
 /// A track with display fields worked out.
 pub fn view(t: &Track) -> Value {
@@ -90,7 +91,7 @@ impl Player {
         let settings: Settings = db.kv("settings").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut i = Inner::default();
         if let Some((list, at, repeat, pos)) = db.kv("queue").and_then(|s| serde_json::from_str::<(Vec<Entry>, usize, Repeat, u64)>(&s).ok()) {
-            i.key = list.iter().map(|e| e.key).max().unwrap_or(0); i.at = at.min(list.len().saturating_sub(1)); i.list = list; i.repeat = repeat; i.paused_at = Some(pos); i.kept = db.kv("part").and_then(|s| serde_json::from_str(&s).ok()); if let Some((on, order)) = db.kv("mixed").and_then(|s| serde_json::from_str::<(bool, Vec<u64>)>(&s).ok()) { i.shuffle = on; i.key = order.iter().copied().max().unwrap_or(0).max(i.key); i.order = order; } i.woven = db.kv("woven").and_then(|s| s.parse().ok());
+            i.key = list.iter().map(|e| e.key).max().unwrap_or(0); i.at = at.min(list.len().saturating_sub(1)); i.list = list; i.repeat = repeat; i.paused_at = Some(pos); i.kept = db.kv("part").and_then(|s| serde_json::from_str(&s).ok()); if let Some((on, order)) = db.kv("mixed").and_then(|s| serde_json::from_str::<(bool, Vec<u64>)>(&s).ok()) { i.shuffle = on; i.key = order.iter().copied().max().unwrap_or(0).max(i.key); i.order = order; } if let Some(s) = db.kv("woven") { let mut p = s.split(' '); i.woven = p.next().and_then(|x| x.parse().ok()); i.since = p.next().and_then(|x| x.parse().ok()).unwrap_or(0); }
         }
         let p = Arc::new(Self { engine: Engine::start(), client, db, cache, emit, seen, i: Mutex::new(i), token: AtomicU64::new(1), trying: AtomicU64::new(0), side: Mutex::new(None), agent: euterpe_core::innertube::agent(), seeing: AtomicBool::new(false), timing: AtomicBool::new(false), turn: ReentrantMutex::new(()), settings: Mutex::new(settings) });
         p.apply();
@@ -101,7 +102,7 @@ impl Player {
     /// Speed of the current song: its own, or the general one.
     fn pace(&self) -> f64 { let s = self.settings.lock().speed; self.current().map(|t| self.own(&t.id).speed).filter(|x| *x > 0.0).unwrap_or(s) }
     pub fn save_settings(&self) { let s = serde_json::to_string(&*self.settings.lock()).unwrap_or_default(); let _ = self.db.set_kv("settings", &s); }
-    fn save(&self) { let i = self.i.lock(); let from = i.at.saturating_sub(30); let mixed = serde_json::to_string(&(i.shuffle, &i.order)).unwrap_or_default(); let woven = i.woven.map(|k| k.to_string()).unwrap_or_default(); let pos = self.place(&i); let s = serde_json::to_string(&(&i.list[from.min(i.list.len())..], i.at - from, i.repeat, pos)).unwrap_or_default();
+    fn save(&self) { let i = self.i.lock(); let from = i.at.saturating_sub(30); let mixed = serde_json::to_string(&(i.shuffle, &i.order)).unwrap_or_default(); let woven = i.woven.map(|k| format!("{k} {}", i.since)).unwrap_or_default(); let pos = self.place(&i); let s = serde_json::to_string(&(&i.list[from.min(i.list.len())..], i.at - from, i.repeat, pos)).unwrap_or_default();
         let part = if i.paused_at.is_some() { i.kept } else if i.noted == i.want { None } else { i.list.get(i.at).map(|e| (e.key, i.carry + if i.embed { i.heard } else if i.loading { 0 } else { self.engine.heard() })) }; drop(i); let _ = self.db.set_kv("queue", &s); let _ = self.db.set_kv("mixed", &mixed); let _ = self.db.set_kv("woven", &woven); let _ = self.db.set_kv("part", &serde_json::to_string(&part).unwrap_or_default()); }
     pub fn persist(&self) { self.save(); }
     /// Whether somebody can be looking.
@@ -148,7 +149,7 @@ impl Player {
         let pos = self.position(); let speed = self.pace(); let s = self.settings.lock().clone();
         // Everything is copied first: the library is not asked while the queue is held.
         let (e, stand, next, mut v) = { let i = self.i.lock(); (i.list.get(i.at).cloned(), i.stand.clone(), self.next_index(&i).and_then(|n| i.list.get(n)).cloned(),
-            json!({"at": i.at, "count": i.list.len(), "rev": i.rev, "repeat": i.repeat, "shuffle": i.shuffle, "loading": i.loading, "embed": i.embed, "error": i.error, "until": i.until.as_ref().map(|u| u.end), "medley": i.medley, "undo": i.undo.len(), "marks": i.marks,
+            json!({"at": i.at, "count": i.list.len(), "rev": i.rev, "repeat": i.repeat, "shuffle": i.shuffle, "loading": i.loading, "embed": i.embed, "error": i.error, "until": i.until.as_ref().map(|u| u.end), "medley": i.medley, "mixes": i.woven.is_some(), "undo": i.undo.len(), "marks": i.marks,
                 "sleep": match i.sleep { Some(Sleep::At(t)) => json!(t), Some(Sleep::Track) => json!("track"), Some(Sleep::After(k)) => json!({"after": k}), None => Value::Null }})) }; let e = e.as_ref();
         let sig = e.and_then(|e| self.db.is_liked(&e.track.id).ok()).unwrap_or(false);
         let shown = e.map(|e| { let mut v = view(&e.track); if let Some(x) = &stand { let c = view(x); v["stand_in"] = json!({"id": x.id, "name": c["name"], "by": c["by"], "dur": x.dur, "video": x.video}); } v });
@@ -237,16 +238,23 @@ impl Player {
     }
 
     fn entries(i: &mut Inner, ts: Vec<Track>, auto: bool) -> Vec<Entry> { ts.into_iter().map(|track| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect() }
-    /// Replace the queue and start at `at`. `own`: these songs are a list of the person's.
-    pub fn play(self: &Arc<Self>, ts: Vec<Track>, at: usize, shuffle: bool, own: bool) {
-        if ts.is_empty() { return; } let _turn = self.turn.lock();
+    /// Most of these songs are liked or filed.
+    fn mostly_own(&self, ts: &[Track]) -> bool { ts.len() >= 4 && self.db.kept_ids().is_ok_and(|k| ts.iter().filter(|t| k.contains(&t.id)).count() * 10 >= ts.len() * 7) }
+    /// Own songs heard since the last one from outside, the current one included.
+    fn since(i: &Inner) -> usize {
+        let Some(k) = i.woven else { return i.since }; let to = (i.at + 1).min(i.list.len()); let from = i.list.iter().position(|e| e.key == k).unwrap_or(0).min(to);
+        match i.list[from..to].iter().rposition(|e| e.auto) { Some(n) => to - from - n - 1, None => i.since + to - from }
+    }
+    /// Replace the queue and start at `at`. `own`: whether these songs are a list of the person's; without an answer the songs tell.
+    pub fn play(self: &Arc<Self>, ts: Vec<Track>, at: usize, shuffle: bool, own: Option<bool>) {
+        if ts.is_empty() { return; } let own = own.unwrap_or_else(|| self.mostly_own(&ts)); let _turn = self.turn.lock();
         self.leave(false);
         { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; let mut l = Self::entries(&mut i, ts, false); let mut at = at.min(l.len() - 1);
           i.order = if shuffle { l.iter().map(|e| e.key).collect() } else { vec![] };
           if shuffle { use rand::seq::SliceRandom; let first = l.remove(at); l.shuffle(&mut rand::rng()); l.insert(0, first); at = 0; }
           // What the guests asked for still gets its turn, right behind the song chosen now.
           let from = i.at + 1; let guests: Vec<Entry> = i.list.iter().skip(from).filter(|e| e.asked == 2).cloned().collect(); l.splice(at + 1..at + 1, guests);
-          i.shuffle = shuffle; i.woven = own.then(|| l[at].key); i.list = l; i.at = at; i.rev += 1; i.misses = 0; }
+          i.since = Self::since(&i); i.shuffle = shuffle; i.woven = own.then(|| l[at].key); i.list = l; i.at = at; i.rev += 1; i.misses = 0; }
         self.load(0, true);
     }
     /// What plays here and what comes after it, for another device to go on with.
@@ -258,7 +266,7 @@ impl Player {
     pub fn take_over(self: &Arc<Self>, v: &Value, pos: u64) -> bool {
         let l: Vec<(Track, bool)> = v["list"].as_array().into_iter().flatten().filter_map(|x| Some((serde_json::from_value(x["track"].clone()).ok()?, x["auto"].as_bool().unwrap_or(false)))).collect(); if l.is_empty() { return false; } let _ = self.db.put(&l.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
         let _turn = self.turn.lock(); self.leave(false);
-        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.shuffle = false; i.order = vec![]; i.medley = false; let l: Vec<Entry> = l.into_iter().map(|(track, auto)| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect(); i.woven = v["woven"].as_bool().unwrap_or(false).then(|| l[0].key); i.list = l; i.at = 0; i.rev += 1; i.misses = 0; }
+        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.shuffle = false; i.order = vec![]; i.medley = false; let l: Vec<Entry> = l.into_iter().map(|(track, auto)| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect(); i.since = 0; i.woven = v["woven"].as_bool().unwrap_or(false).then(|| l[0].key); i.list = l; i.at = 0; i.rev += 1; i.misses = 0; }
         self.load(pos, true); true
     }
     /// Lay out a queue without starting it, when there is nothing to resume.
@@ -272,16 +280,16 @@ impl Player {
             i.list.splice(to..to, e); i.rev += 1; (empty, keys) };
         if empty { self.load(0, true) } else { self.tell(); self.prepare(); } keys
     }
-    /// Everything after the current song becomes this list.
-    pub fn follow(self: &Arc<Self>, ts: Vec<Track>) {
-        let _turn = self.turn.lock(); if self.i.lock().list.is_empty() { return self.play(ts, 0, false, false); }
-        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.woven = None; let at = i.at; i.list.truncate(at + 1); let e = Self::entries(&mut i, ts, false); i.list.extend(e); i.rev += 1; } self.tell(); self.prepare();
+    /// Everything after the current song becomes this list. `own` as in `play`; an own list that is put in another order stays one.
+    pub fn follow(self: &Arc<Self>, ts: Vec<Track>, own: Option<bool>) {
+        let mostly = own.unwrap_or_else(|| self.mostly_own(&ts)); let _turn = self.turn.lock(); if self.i.lock().list.is_empty() { return self.play(ts, 0, false, own); }
+        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; let at = i.at; if !(own.unwrap_or(true) && (mostly || i.woven.is_some())) { i.since = Self::since(&i); i.woven = None; } else if i.woven.is_none() { i.woven = i.list.get(at).map(|e| e.key); } i.list.truncate(at + 1); let e = Self::entries(&mut i, ts, false); i.list.extend(e); i.rev += 1; } self.tell(); self.prepare();
     }
     pub fn remove(self: &Arc<Self>, keys: &[u64]) {
         let _turn = self.turn.lock();
         { let mut i = self.i.lock(); self.mark(&mut i); let Some(now) = i.list.get(i.at).map(|e| e.key) else { return };
             // A woven song that was thrown out is not made up for at once: the count begins again here.
-            if i.woven.is_some() && i.list.iter().any(|e| e.auto && keys.contains(&e.key)) { i.woven = Some(now); } i.list.retain(|e| e.key == now || !keys.contains(&e.key)); i.at = i.list.iter().position(|e| e.key == now).unwrap_or(0); i.rev += 1; }
+            if i.woven.is_some() && i.list.iter().any(|e| e.auto && keys.contains(&e.key)) { i.woven = Some(now); i.since = 0; } i.list.retain(|e| e.key == now || !keys.contains(&e.key)); i.at = i.list.iter().position(|e| e.key == now).unwrap_or(0); i.rev += 1; }
         self.tell(); self.prepare();
     }
     /// Songs the person does not want to be offered leave the automatic part of the queue. If one of them is playing, the next song starts.
@@ -635,9 +643,9 @@ impl Player {
     fn weave(self: &Arc<Self>) {
         let s = self.settings.lock().clone(); let every = s.weave as usize; if every == 0 { return; }
         let (spots, ids, names, sess, born, turn) = { let mut i = self.i.lock(); let Some(k) = i.woven else { return }; if i.weaving || i.until.is_some() || i.medley || i.repeat == Repeat::One { return; }
-            let from = i.list.iter().position(|e| e.key == k).unwrap_or(0).min(i.at); let from = i.list[from..i.at.min(i.list.len())].iter().rposition(|e| e.auto).map_or(from, |n| from + n);
+            let from = i.list.iter().position(|e| e.key == k).unwrap_or(0).min(i.at); let (from, had) = i.list[from..i.at.min(i.list.len())].iter().rposition(|e| e.auto).map_or((from, i.since), |n| (from + n, 0));
             // Songs asked for one by one keep the place they were given.
-            let own: Vec<bool> = i.list.iter().map(|e| !e.auto && e.asked == 0).collect(); let l = taste::gaps(&own, from, i.at, every, every * 2 + 1); if l.is_empty() { return; } i.weaving = true;
+            let own: Vec<bool> = i.list.iter().map(|e| !e.auto && e.asked == 0).collect(); let l = taste::gaps(&own, from, i.at, every, every * 2 + 1, had); if l.is_empty() { return; } i.weaving = true;
             (l.into_iter().map(|n| (i.list[n - 1].key, i.list[n].key, i.list[n - 1].track.clone())).collect::<Vec<_>>(), i.list.iter().map(|e| e.track.id.clone()).collect::<HashSet<_>>(), i.list.iter().map(|e| taste::song_key(&e.track)).collect::<HashSet<_>>(), i.session.clone(), i.born, i.weft) };
         let (mut ids, mut names, mut any) = (ids, names, false); let week = now_ms() - 7 * 86_400_000;
         for (a, b, seed) in spots {
@@ -651,7 +659,7 @@ impl Player {
         let again = { let mut i = self.i.lock(); i.weaving = false; i.weft != turn || i.born != born }; if any { self.tell(); } if again { self.weave(); }
     }
     /// The setting changed: songs still to come are placed by the new measure.
-    pub fn reweave(self: &Arc<Self>) { { let mut i = self.i.lock(); if i.woven.is_none() { return; } Self::unweave(&mut i); i.weft += 1; i.woven = i.list.get(i.at).map(|e| e.key); i.rev += 1; } self.tell(); self.prepare(); }
+    pub fn reweave(self: &Arc<Self>) { { let mut i = self.i.lock(); if i.woven.is_none() { return; } i.since = Self::since(&i).saturating_sub(1); Self::unweave(&mut i); i.weft += 1; i.woven = i.list.get(i.at).map(|e| e.key); i.rev += 1; } self.tell(); self.prepare(); }
     /// Keep a few songs ahead, chosen from what sits near the current one. With `play` the queue has run out and the first of them starts.
     fn extend(self: &Arc<Self>, play: bool) {
         // The end of the queue: the last song waits at its beginning, so the play button still has something to do.

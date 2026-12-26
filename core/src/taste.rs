@@ -228,9 +228,11 @@ pub fn queue(radio: &[Track], near: &Near, sig: &HashMap<String, Signal>, sessio
 }
 
 /// Where songs are to be woven into a list the person chose: after every `every` of their own songs, counted from `from` or from the last one woven in.
+/// `had`: how many of their own were heard since the last one woven in before `from`, so that choosing another song does not start the count again.
 /// `own` tells for each place whether the song there is the person's. Only places behind `at` and within `ahead` songs are looked at; the end of the list is left to what follows it.
-pub fn gaps(own: &[bool], from: usize, at: usize, every: usize, ahead: usize) -> Vec<usize> {
-    let (mut n, mut out) = (0, vec![]); if every == 0 { return out; }
+pub fn gaps(own: &[bool], from: usize, at: usize, every: usize, ahead: usize, had: usize) -> Vec<usize> {
+    // Two of their own songs come first in any case.
+    let (mut n, mut out) = (had.min(every.saturating_sub(2)), vec![]); if every == 0 { return out; }
     for k in from..own.len().saturating_sub(1).min(at + ahead) { if !own[k] { n = 0; continue; } n += 1; if n >= every && k > at && own[k + 1] { out.push(k + 1); n = 0; } }
     out
 }
@@ -240,13 +242,15 @@ mod tests {
     use super::*;
     #[test]
     fn woven_songs_keep_their_distance() {
-        let l = vec![true; 20]; assert_eq!(gaps(&l, 0, 0, 4, 12), vec![4, 8, 12]); assert_eq!(gaps(&l, 0, 0, 0, 12), Vec::<usize>::new());
+        let l = vec![true; 20]; assert_eq!(gaps(&l, 0, 0, 4, 12, 0), vec![4, 8, 12]); assert_eq!(gaps(&l, 0, 0, 0, 12, 0), Vec::<usize>::new());
         // Starting in the middle of a list counts from there.
-        assert_eq!(gaps(&l, 10, 10, 4, 12), vec![14, 18]);
+        assert_eq!(gaps(&l, 10, 10, 4, 12, 0), vec![14, 18]);
         // What is already woven in starts the count again, and the end is left alone.
-        let mut w = l.clone(); w[4] = false; assert_eq!(gaps(&w, 0, 1, 4, 9), vec![9]); assert_eq!(gaps(&l[..4], 0, 0, 4, 12), Vec::<usize>::new());
+        let mut w = l.clone(); w[4] = false; assert_eq!(gaps(&w, 0, 1, 4, 9, 0), vec![9]); assert_eq!(gaps(&l[..4], 0, 0, 4, 12, 0), Vec::<usize>::new());
         // A place that was missed is made up for, but never right behind the song that plays.
-        assert_eq!(gaps(&l, 0, 7, 4, 6)[0], 9);
+        assert_eq!(gaps(&l, 0, 7, 4, 6, 0)[0], 9);
+        // What was heard before another song was chosen still counts, and two of the person's own come first.
+        assert_eq!(gaps(&l, 10, 10, 6, 12, 1), vec![15]); assert_eq!(gaps(&l, 10, 10, 6, 12, 3), vec![13, 19]); assert_eq!(gaps(&l, 10, 10, 6, 12, 90), vec![12, 18]);
     }
     fn world() -> (Near, HashMap<String, Signal>, HashMap<String, Track>) {
         let (mut near, mut sig, mut tr) = (Near::new(), HashMap::new(), HashMap::new());

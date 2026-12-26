@@ -206,9 +206,9 @@ impl App {
             "suggest" => Ok(json!(self.client.suggest(a["q"].as_str().unwrap_or(""))?)),
             "browse" => { let id: String = arg(&a, "id")?; self.kept(&format!("b:{id}"), 3_600_000, || { let p = if id.starts_with("VL") { self.client.playlist(&id, false)? } else { self.client.browse(&id)? }; Ok(json!({"title": p.title, "sub": p.sub, "about": p.about, "cover": p.cover, "sections": p.sections.iter().map(section).collect::<Vec<_>>()})) }) }
             "charts" => self.kept("charts", 6 * 3_600_000, || Ok(json!({"sections": self.client.charts()?.iter().map(section).collect::<Vec<_>>()}))),
-            "releases" => { let mut v = self.releases()?; let no: HashSet<String> = self.db.blocked()?.into_iter().collect(); if let Some(l) = v.as_array_mut() { l.retain(|x| !no.contains(&format!("by:{}", titles::norm(x["by"].as_str().unwrap_or("")).into_iter().collect::<String>()))); } Ok(v) } "ways" => self.ways(&a), "follow" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.follow(t); ok }
+            "releases" => { let mut v = self.releases()?; let no: HashSet<String> = self.db.blocked()?.into_iter().collect(); if let Some(l) = v.as_array_mut() { l.retain(|x| !no.contains(&format!("by:{}", titles::norm(x["by"].as_str().unwrap_or("")).into_iter().collect::<String>()))); } Ok(v) } "ways" => self.ways(&a), "follow" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.follow(t, a["own"].as_bool()); ok }
             "versions" => self.versions(&arg(&a, "track")?),
-            "play" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.play(t, a["at"].as_u64().unwrap_or(0) as usize, a["shuffle"].as_bool().unwrap_or(false), a["own"].as_bool().unwrap_or(false)); p.measure(); ok }
+            "play" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.play(t, a["at"].as_u64().unwrap_or(0) as usize, a["shuffle"].as_bool().unwrap_or(false), a["own"].as_bool()); p.measure(); ok }
             "score" => Ok(p.score(&arg::<String>(&a, "id")?)),
             "swap" => { p.swap(arg(&a, "track")?, arg(&a, "lines").unwrap_or_default()); ok }
             "words" => { let t: Track = arg(&a, "track")?; let l = serde_json::to_value(p.words(&t)?)?; let _ = self.db.set_kv(&format!("k:l:{}", t.id), &serde_json::to_string(&(now_ms(), &l))?); Ok(l) }
@@ -223,7 +223,7 @@ impl App {
                 let mut l: Vec<Vec<Track>> = g.into_values().filter_map(|mut v| { v.sort_by_key(|t| (!liked.contains(&t.id), t.id.clone())); let mut s = HashSet::new(); v.retain(|t| s.insert(taste::artist_key(t))); (v.len() >= 2 && liked.contains(&v[0].id)).then_some(v) }).collect();
                 l.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].id.cmp(&b[0].id))); l.truncate(12); Ok(json!(l.iter().map(|v| views(v)).collect::<Vec<_>>())) }
             "prime" => { let t: Vec<Track> = arg(&a, "tracks")?; p.prime(t); ok }
-            "radio" => { let t: Track = arg(&a, "track")?; p.play(vec![t], 0, false, false); ok }
+            "radio" => { let t: Track = arg(&a, "track")?; p.play(vec![t], 0, false, Some(false)); ok }
             "enqueue" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); let keys = p.enqueue(t, a["next"].as_bool().unwrap_or(false), a["after"].as_u64(), 1); p.measure(); Ok(json!(keys)) }
             "remove" => { p.remove(&arg::<Vec<u64>>(&a, "keys").or_else(|_| arg(&a, "key").map(|k| vec![k]))?); ok } "undo" => Ok(json!(p.undo())),
             "own" => { p.set_own(a["id"].as_str().unwrap_or(""), &a["set"])?; ok } "own_of" => Ok(serde_json::to_value(p.own(a["id"].as_str().unwrap_or("")))?),

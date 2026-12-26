@@ -104,8 +104,8 @@ addEventListener('pointerdown', e => { press.x = e.clientX / innerWidth; press.y
 const over = async p => { const n = s.q.list.slice(s.q.at + 1).filter(x => x.asked === 1).length, end = s.now.until, r = await attempt(p()); if (r !== undefined && (n || end)) toast(end ? t('until_gone', hm(end)) : t('q_gone', n), { label: t('undo'), run: undo }); return r }
 /** Sharing between devices: `on`, `cancel`, `now`, `off`, `take`, `pass`. */
 export const cloud = async (what, x = {}) => { const v = await attempt(api('cloud', { do: what, lang: ui.lang, ...x })); if (v) s.cloud = v; return v }
-/** `own`: a list of the person's, which may have songs from outside woven in. */
-export const play = (tracks, at = 0, shuffle = false, own = false) => over(() => api('play', { tracks: $state.snapshot(tracks), at, shuffle, own })), radio = track => over(() => api('radio', { track }))
+/** `own`: whether this is a list of the person's, which may have songs from outside woven in. Left out, the player sees from the songs. */
+export const play = (tracks, at = 0, shuffle = false, own) => over(() => api('play', { tracks: $state.snapshot(tracks), at, shuffle, own })), radio = track => over(() => api('radio', { track }))
 /** Not to be offered again: this song, or everything by its singer. What the person has saved stays theirs. */
 async function shun(track, singer, x) { const mark = await attempt(api('block', { track, singer })); if (mark === undefined) return; x.gone?.(); if (s.page.name !== 'today') s.homeRev++; undoable(singer ? t('blocked_by', track.by) : t('blocked', track.name), async () => { await api('block', { track, singer, on: false }); if (mark && s.now.marks === mark) await api('undo'); x.back?.(); s.homeRev++ }) }
 const less = (track, x) => { const by = track.by && { label: t('songs_by', track.by), run: () => shun(track, true, x) }; if (s.liked.has(track.id)) return by && { label: t('less_by', track.by), run: by.run }; const one = { label: t('this_song'), run: () => shun(track, false, x) }; return { label: t('dislike'), ...(by ? { sub: [one, by] } : { run: one.run }) } }

@@ -194,6 +194,8 @@ impl Db {
     }
     /// Changes whenever songs are liked, filed or played.
     pub fn known_count(&self) -> Result<i64> { Ok(self.c.lock().query_row("SELECT (SELECT COUNT(*)+COALESCE(SUM(at%997),0) FROM likes)*31+(SELECT COUNT(*) FROM entries)*7+(SELECT COUNT(*) FROM plays)", [], |r| r.get(0))?) }
+    /// Ids of everything liked or filed.
+    pub fn kept_ids(&self) -> Result<HashSet<String>> { let c = self.reader(); let mut s = c.prepare_cached("SELECT id FROM likes UNION SELECT id FROM entries")?; let v = s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?; Ok(v) }
     /// Everything liked, filed or played.
     pub fn own_tracks(&self) -> Result<Vec<Track>> { self.list("WHERE t.id IN (SELECT id FROM likes UNION SELECT id FROM entries UNION SELECT id FROM plays)", []) }
     pub fn all_tracks(&self) -> Result<Vec<Track>> { self.list("", []) }

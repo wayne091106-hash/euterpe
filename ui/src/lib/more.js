@@ -57,7 +57,7 @@ const W = {
   cl_import_sub: ['兩邊登入同一個 Google 帳號，歌就會自己過來', '两边登录同一个 Google 账号，歌就会自己过来', 'Sign in to the same Google account on both and your songs come over', '両方で同じ Google アカウントにログインすると、曲が自動で届きます'],
   full: ['Google 雲端硬碟滿了', 'Google 云端硬盘满了', 'Your Google Drive is full', 'Google ドライブの空き容量がありません'],
   st_weave: ['在自己的歌單裡穿插推薦', '在自己的歌单里穿插推荐', 'Mix suggestions into my lists', '自分のリストにおすすめを混ぜる'], st_weave_sub: ['播收藏和歌單時，隔幾首放一首你還沒收藏的', '播收藏和歌单时，隔几首放一首你还没收藏的', 'Every few songs, one you have not saved yet', '数曲ごとに、まだ保存していない曲を1曲'],
-  wv_few: ['少', '少', 'Few', '少なめ'], wv_some: ['適中', '适中', 'Some', 'ふつう'], wv_many: ['多', '多', 'Many', '多め'], q_new: ['推薦', '推荐', 'Suggested', 'おすすめ'],
+  wv_few: ['少', '少', 'Few', '少なめ'], wv_some: ['適中', '适中', 'Some', 'ふつう'], wv_many: ['多', '多', 'Many', '多め'], q_on: ['從這裡開始自動接歌', '从这里开始自动接歌', 'Picked for you from here on', 'ここから自動で選曲'], q_new: ['推薦', '推荐', 'Suggested', 'おすすめ'],
   st_auto: ['播完繼續放類似的歌', '播完继续放类似的歌', 'Autoplay when the queue ends', '再生後に似た曲を続ける'],
   st_privacy: ['全部只存在這台裝置', '全部只存在这台设备', 'Your library, history and recommendations stay on this device', 'ライブラリ、履歴、おすすめはこの端末に保存されます'],
   st_sources: ['歌來自 YouTube Music，歌詞來自 LRCLIB', '歌来自 YouTube Music，歌词来自 LRCLIB', 'Catalogue and audio from YouTube Music. Lyrics from LRCLIB.', 'カタログと音声は YouTube Music、歌詞は LRCLIB'],

@@ -6,7 +6,7 @@
 
 **把一首歌聽成一片夜空的音樂播放器**
 
-播放 YouTube Music 曲庫。用 Rust、Tauri 和 Svelte 寫成，現在能在 Windows 用，Android 快好了。
+播放 YouTube Music 曲庫。用 Rust、Tauri 和 Svelte 寫成，Windows 可以用，Android、macOS 和 Linux 是測試版。
 
 [English](README.md) · 繁體中文
 
@@ -62,17 +62,22 @@
 
 ## 怎麼用
 
-目前還沒有安裝檔可以下載，要自己建置。需要 Rust 1.96、Node 24 和 Bun，Windows 另外需要 WebView2。
+**[下載最新版](https://github.com/wayne091106-hash/euterpe/releases/latest)**
+
+| | |
+|---|---|
+| Windows 10、11 | `x64-setup.exe`。每天都在用的版本。安裝檔沒有買付費憑證，Windows 可能會擋一次，按「其他資訊」再按「仍要執行」。 |
+| Android 8 以上 | `arm64.apk`。測試版，在模擬器上能跑，還沒在實體手機試過。 |
+| Apple 晶片的 Mac | `aarch64.dmg`。測試版，在測試機上能編譯、能開啟，還沒有人實際用過。 |
+| Linux | `.AppImage` 或 `.deb`。測試版，狀況和 Mac 相同。 |
+
+下載版預設使用 YouTube 官方的內嵌播放器。等化器、變速、交疊淡入，以及 Android 關螢幕後繼續播，都需要直接播放，可以在設定裡切換。Windows 和 Android 的下載版有同步功能。
+
+想自己建置的話，需要 Rust 1.96、Node 24 和 Bun，Windows 另外需要 WebView2。
 
 
     cd ui && bun install --frozen-lockfile && node_modules/.bin/vite build
     cd ../app && ../ui/node_modules/.bin/tauri build
-
-| | |
-|---|---|
-| Windows 10、11 | 可以用，也是每天在用的版本。 |
-| Android | 在模擬器上能跑，還沒在實體手機試過。 |
-| macOS、Linux、iOS | 共用的程式碼編得過，還沒有人實際跑過。如果你試了，歡迎開 issue 告訴我。 |
 
 建置、測試、播放方式和記憶體用量：[docs/development.md](docs/development.md)。發行與同步金鑰：[docs/release.md](docs/release.md)。這兩份是英文。
 
