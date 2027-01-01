@@ -124,6 +124,9 @@ fn walk(root: &Path) -> std::io::Result<Vec<Seen>> {
     Ok(out)
 }
 fn text(p: &Path) -> String { p.to_string_lossy().into_owned() }
+/// One song saved for listening without a connection.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Kept { pub id: String, pub name: String, pub by: String, pub size: u64, pub dur: u32, pub at: i64 }
 /// Read several files at once, but leave most of the computer alone.
 fn read_all(l: &[Seen], tick: &(dyn Fn(usize, usize) + Sync)) -> Vec<Option<Tags>> {
     let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4); let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -194,6 +197,13 @@ impl Db {
         for p in &paths { c.execute("DELETE FROM files WHERE path=?1", [text(p)])?; }
         if !paths.is_empty() { self.stir.store(true, std::sync::atomic::Ordering::Relaxed); }
         Ok(paths)
+    }
+    /// The songs saved for listening without a connection in the folder given, newest first.
+    pub fn downloads(&self, dir: &Path) -> Result<Vec<Kept>> {
+        let c = self.c.lock();
+        let mut s = c.prepare("SELECT f.id,COALESCE(NULLIF(t.title,''),f.id),COALESCE(t.artist,''),f.size,COALESCE(t.dur,f.dur/1000),f.at,f.path FROM files f LEFT JOIN tracks t ON t.id=f.id WHERE f.root='' AND f.id<>'' ORDER BY f.at DESC,f.path")?;
+        let l: Vec<(String, String, String, i64, i64, i64, String)> = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(l.into_iter().filter(|x| Path::new(&x.6).starts_with(dir)).map(|(id, name, by, size, dur, at, _)| Kept { id, name, by, size: size.max(0) as u64, dur: dur.max(0) as u32, at }).collect())
     }
     pub fn set_gain(&self, p: &Path, g: f32) -> Result<()> { self.c.lock().execute("UPDATE files SET gain=?2 WHERE path=?1", params![text(p), g])?; Ok(()) }
 }

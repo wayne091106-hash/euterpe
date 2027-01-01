@@ -9,7 +9,7 @@ import { away } from './sight.svelte.js'
 export const s = $state({
   now: { track: null, time: { pos: 0, dur: 0, playing: false, waiting: false, loaded: 0 }, liked: false, repeat: 'off', shuffle: false, speed: 1, volume: .8, sleep: null, embed: false, error: null, next: null, rev: 0 },
   set: null, liked: new Set(), lists: [], page: { name: 'today' }, back: [], full: false, side: false, focus: null, toast: null, menu: null, ask: null, lyrics: null, pig: null, score: null, cap: null, hold: false, job: null, account: null, libRev: 0, homeRev: 0, q: { at: 0, list: [], rev: -1 }, aside: [], cloud: null, copied: [], start: 0, typed: '', seat: null, hearing: null, disk: null, drag: { on: false, sound: false, at: -1e9 }, held: null, lit: true, flick: null, vol: null,
-  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, best: { id: null, ids: new Set(), auto: true }, renew: null, downloads: { jobs: [], done: [] }, found: null, sheet: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
+  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, best: { id: null, ids: new Set(), auto: true }, renew: null, downloads: { jobs: [], done: [], saved: [], bytes: 0 }, savedIds: new Set(), found: null, sheet: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
 })
 const UI = { theme: 'auto', mode: 'dark', redraw: true, lang: guess(), vert: true, motion: true, sky: 'auto', found: [], tap: 'list' }
 export const THEMES = ['field', 'sail', 'ecl', 'rain', 'dome', 'roof', 'plain']
@@ -63,7 +63,7 @@ export const long = ms => { const m = Math.round(ms / 6e4), h = m / 60 | 0; retu
 function state(n) {
   const old = s.now.track?.id; if ((n.marks ?? 0) > (s.now.marks ?? 0)) turned = Date.now(); s.now = n; tick(n.time); if (n.rev !== s.q.rev || n.at !== s.q.at || n.medley !== s.q.medley) pull(n); if (n.track?.id !== old) changed(n.track)
   if (n.embed && !embedded && (n.error === 'cut' || n.direct_off)) { const k = String(n.direct_off ?? ''); if (!k || localStorage.off !== k) toast(k ? t('direct_off', hm(n.direct_off)) : t('official_now')); localStorage.off = k; embedded = true }
-  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => toast(t('away'), l.length > 2 && { label: t('local_go'), run: () => play(l, 0, false, null, { k: 'local' }) })); if (er === 'file') toast(t('file_gone')); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
+  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => { const dl = savedTracks(), act = l.length > 2 ? { label: t('local_go'), run: () => play(l, 0, false, null, { k: 'local' }) } : dl.length ? { label: t('dl_play_saved'), run: () => play(dl, 0, false, false, { k: 'dl' }) } : null; toast(t('away'), act) }); if (er === 'file') toast(t('file_gone')); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
 }
 let err = null, embedded = false, pulling = 0, turned = 0
 // One history for everything that can be taken back. The queue keeps its own; whichever changed last goes first.
@@ -83,9 +83,14 @@ export function toast(text, act) { const id = Math.random(); s.toast = { id, tex
 export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_sound', 'no_folder', 'no_device', 'denied', 'full', 'renew_failed'].includes(k) ? t(k) : t('failed') }
 export const attempt = async (p, ok) => { try { const r = await p; if (ok) toast(ok); return r } catch (e) { toast(explain(e)) } }
 /** Songs kept on this device, to be heard without a connection. The player reports its progress as events. */
-export const download = tracks => { const l = Array.isArray(tracks) ? tracks : [tracks]; return l.length ? attempt(api('download', { tracks: $state.snapshot(l) }), t('dl_added', l.length)) : Promise.resolve() }
+export const download = (tracks, quality) => { const l = Array.isArray(tracks) ? tracks : [tracks]; return l.length ? attempt(api('download', { tracks: $state.snapshot(l), ...(quality ? { quality } : {}) }), t('dl_added', l.length)) : Promise.resolve() }
 export const cancelDownload = ids => attempt(api('download_cancel', { ids }))
 export const removeDownload = id => attempt(api('download_remove', { id }))
+/** A saved song as a track the player accepts: both the wire names and the shown ones. */
+export const asTrack = k => ({ id: k.id, title: k.name, artist: k.by, name: k.name, by: k.by, cover: '', dur: k.dur, video: false })
+export const savedTracks = () => (s.downloads?.saved ?? []).map(asTrack)
+function putDownloads(v) { const saved = v?.saved ?? [], done = v?.done ?? []; s.downloads = { jobs: v?.jobs ?? [], done, saved, bytes: v?.bytes ?? 0 }; s.savedIds = new Set([...saved.map(k => k.id), ...done]) }
+export const clearDownloads = async () => { const v = await attempt(api('download_clear'), t('dl_cleared')); if (v) putDownloads(v); return v }
 
 let saving
 export function save(patch) { Object.assign(s.set, patch); clearTimeout(saving); const send = () => api('set', patch); 'eq' in patch || 'volume' in patch || 'speed' in patch ? send() : (saving = setTimeout(send, 60)) }
@@ -178,8 +183,8 @@ export async function boot() {
   s.set = await api('settings'); Object.assign(ui, UI, s.set.ui); if (!s.set.ui?.cast) look({ cast: 1, theme: 'auto' }); if (s.set.ui && !s.set.ui.sky && s.set.ui.snow === false) ui.sky = 'off'; if (!THEMES.includes(ui.theme)) ui.theme = 'auto'; s.world = ui.theme !== 'auto' ? ui.theme : THEMES.includes(localStorage.world) ? localStorage.world : 'field'; if (!s.set.ui?.lang) look({ lang: ui.lang })
   s.liked = new Set(await api('liked_ids')); refreshLists(); loadBest(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t(e.payload.why === 'file' ? 'passed_file' : 'passed', e.payload.name)));
   api('folders').then(v => s.disk = v).catch(() => {}); listen('folders', e => s.disk = e.payload); listen('found', e => { s.found = e.payload; if (e.payload.asked && !e.payload.allowed) toast(t('fl_no')) })
-  api('downloads').then(v => s.downloads = v).catch(() => {})
-  listen('download', e => { const was = new Map((s.downloads?.jobs ?? []).map(j => [j.id, j.state])), next = e.payload, jobs = next.jobs ?? []; s.downloads = { jobs, done: next.done ?? [] }; for (const j of jobs) { const had = was.get(j.id); if (j.state === 'done' && had && had !== 'done') toast(t('dl_done', j.name)); else if (j.state === 'failed' && had && had !== 'failed') toast(t('dl_failed', j.name)) } })
+  api('downloads').then(putDownloads).catch(() => {})
+  listen('download', e => { const was = new Map((s.downloads?.jobs ?? []).map(j => [j.id, j.state])), next = e.payload, jobs = next.jobs ?? []; putDownloads(next); for (const j of jobs) { const had = was.get(j.id); if (j.state === 'done' && had && had !== 'done') toast(t('dl_done', j.name)); else if (j.state === 'failed' && had && had !== 'failed') toast(t('dl_failed', j.name)) } })
   listen('opened', e => { const { error, folder, n } = e.payload; if (error) toast(explain(error)); else if (folder && !mobile) toast(t('fl_open', n), { label: t('fl_keep'), run: async () => { s.disk = await api('add_folder', { path: folder }); go('files') } }) })
   api('renewal').then(v => { s.renew = v; if (v.was) toast(t('rn_done', v.now)) }).catch(() => {}); listen('renew', e => s.renew = e.payload)
   if (!mobile) { listen('drag', e => s.drag = { ...s.drag, ...e.payload, at: performance.now() })

@@ -272,11 +272,12 @@ impl App {
             "folders" => Ok(self.folders()), "found" => Ok(self.found()), "add_folder" => self.add_folder(arg(&a, "path")?), "drop_folder" => self.drop_folder(&arg::<std::path::PathBuf>(&a, "path")?), "scan" => { self.scan(); Ok(self.folders()) }
             "take_in" => { self.take_in(arg(&a, "paths")?); ok } "open_files" => self.open_files(arg(&a, "paths")?), "show_file" => { self.show_file(a["id"].as_str().unwrap_or(""))?; ok }
             "file_of" => Ok(p.file_of(a["id"].as_str().unwrap_or("")).map_or(Value::Null, |f| json!({"path": f.path, "name": f.path.file_name().map(|n| n.to_string_lossy().into_owned())}))),
-            // Songs kept on this device to be heard without a connection: one at a time, resumable, in the best quality on offer.
+            // Songs kept on this device to be heard without a connection: one at a time, resumable, in the quality chosen in settings.
             "downloads" => Ok(self.downloader.state()),
-            "download" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); self.downloader.enqueue(&t); Ok(self.downloader.state()) }
+            "download" => { let t: Vec<Track> = arg(&a, "tracks")?; let q: euterpe_core::innertube::Quality = a.get("quality").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| p.settings.lock().download_quality); let _ = self.db.put(&t); self.downloader.enqueue(&t, q); Ok(self.downloader.state()) }
             "download_cancel" => { let ids: Option<Vec<String>> = arg(&a, "ids").unwrap_or(None); self.downloader.cancel(ids.as_deref()); Ok(self.downloader.state()) }
             "download_remove" => { let id: String = arg(&a, "id")?; self.downloader.remove(&id); Ok(self.downloader.state()) }
+            "download_clear" => Ok(self.downloader.clear()),
             "files" => { let c = self.db.play_counts()?; let bpm = self.db.tempos()?; Ok(json!(self.db.filed()?.iter().map(|(t, r)| { let mut v = view(t); v["plays"] = json!(c.get(&t.id).copied().unwrap_or(0)); if let Some(b) = bpm.get(&t.id) { v["bpm"] = json!(b.round()); } v["root"] = json!(r); v }).collect::<Vec<_>>())) }
             "cache" => { let n: u64 = std::fs::read_dir(self.dir.join("audio"))?.flatten().filter_map(|e| Some(e.metadata().ok()?.len())).sum(); Ok(json!(n)) }
             "clear_cache" => { for e in std::fs::read_dir(self.dir.join("audio"))?.flatten() { if e.path().extension().is_some_and(|x| x == "m4a") { let _ = std::fs::remove_file(e.path()); } } ok }

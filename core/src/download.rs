@@ -3,7 +3,7 @@
 //! fetched in one request and, when interrupted, goes on from where it stopped with a fresh address.
 use crate::db::Db;
 use crate::files::own;
-use crate::innertube::{Audio, Client, UA};
+use crate::innertube::{Audio, Client, Quality, UA};
 use crate::model::Track;
 use anyhow::Result;
 use parking_lot::{Condvar, Mutex};
@@ -26,18 +26,17 @@ const MAX_BUSY: u32 = 6;
 const KEEP_FINISHED: Duration = Duration::from_secs(25);
 
 /// Where the audio comes from. The real one asks the catalogue client; tests hand out their own addresses.
-pub trait Source: Send + Sync { fn best(&self, id: &str) -> Result<Audio>; }
-impl Source for Client { fn best(&self, id: &str) -> Result<Audio> { self.audio_best(id) } }
+pub trait Source: Send + Sync { fn best(&self, id: &str, quality: Quality) -> Result<Audio>; }
+impl Source for Client { fn best(&self, id: &str, quality: Quality) -> Result<Audio> { self.audio_best(id, quality) } }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Step { Queued, Working, Waiting(u64), Done, Failed(String) }
 impl Step {
     fn tag(&self) -> &'static str { match self { Step::Queued => "queued", Step::Working => "working", Step::Waiting(_) => "waiting", Step::Done => "done", Step::Failed(_) => "failed" } }
-    fn active(&self) -> bool { matches!(self, Step::Queued | Step::Working | Step::Waiting(_)) }
 }
 
 #[derive(Clone, Debug)]
-struct Job { track: Track, step: Step, got: u64, total: u64, finished: Option<Instant> }
+struct Job { track: Track, quality: Quality, step: Step, got: u64, total: u64, finished: Option<Instant> }
 
 struct Shared { jobs: Vec<Job>, /// Songs the worker should let go of.
     stop: HashSet<String>, /// Every song saved in the download folder.
@@ -77,23 +76,23 @@ impl Downloader {
     }
 
     /// What is saved, what is under way and what went wrong, as the interface shows it.
-    pub fn state(&self) -> Value { snapshot(&self.shared.lock()) }
+    pub fn state(&self) -> Value { self.view(&self.shared.lock()) }
 
-    /// Ask for songs to be kept. Songs that are here already are left alone; a song that failed is tried again.
-    pub fn enqueue(&self, tracks: &[Track]) -> Value {
+    /// Ask for songs to be kept in the quality asked for. Songs that are here already are left alone; a song that failed is tried again.
+    pub fn enqueue(&self, tracks: &[Track], quality: Quality) -> Value {
         let mut sh = self.shared.lock();
         self.prune(&mut sh);
         let mut woke = false;
         for t in tracks {
             if own(&t.id) || sh.done.contains(&t.id) { continue; }
             if let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == t.id) {
-                if matches!(j.step, Step::Failed(_)) { j.step = Step::Queued; j.finished = None; j.got = 0; woke = true; }
+                if matches!(j.step, Step::Failed(_)) { j.step = Step::Queued; j.quality = quality; j.finished = None; j.got = 0; woke = true; }
                 continue;
             }
-            sh.jobs.push(Job { track: t.clone(), step: Step::Queued, got: 0, total: 0, finished: None });
+            sh.jobs.push(Job { track: t.clone(), quality, step: Step::Queued, got: 0, total: 0, finished: None });
             woke = true;
         }
-        let v = snapshot(&sh);
+        let v = self.view(&sh);
         drop(sh);
         if woke { self.cv.notify_all(); }
         (self.emit)("download", v.clone());
@@ -108,11 +107,11 @@ impl Downloader {
         let mut active = vec![];
         sh.jobs.retain(|j| {
             if !hit(&j.track.id) { return true; }
-            if j.step.active() { active.push(j.track.id.clone()); }
+            if matches!(j.step, Step::Working | Step::Waiting(_)) { active.push(j.track.id.clone()); }
             false
         });
         for id in active { sh.stop.insert(id); }
-        let v = snapshot(&sh);
+        let v = self.view(&sh);
         drop(sh);
         (self.emit)("download", v.clone());
         v
@@ -122,7 +121,7 @@ impl Downloader {
     pub fn remove(&self, id: &str) -> Value {
         {
             let mut sh = self.shared.lock();
-            if sh.jobs.iter().any(|j| j.track.id == id && j.step.active()) { sh.stop.insert(id.into()); }
+            if sh.jobs.iter().any(|j| j.track.id == id && matches!(j.step, Step::Working | Step::Waiting(_))) { sh.stop.insert(id.into()); }
             sh.jobs.retain(|j| j.track.id != id);
         }
         let mut sh = self.shared.lock();
@@ -136,8 +135,30 @@ impl Downloader {
             }
         }
         for p in paths { let _ = fs::remove_file(p); }
-        let v = snapshot(&sh);
+        let v = self.view(&sh);
         drop(sh);
+        (self.emit)("download", v.clone());
+        (self.saved)();
+        v
+    }
+
+    /// Delete every song saved for listening without a connection, and forget them. Downloads under way are cancelled too.
+    pub fn clear(&self) -> Value {
+        {
+            let mut sh = self.shared.lock();
+            let live: Vec<String> = sh.jobs.iter().filter(|j| matches!(j.step, Step::Working | Step::Waiting(_))).map(|j| j.track.id.clone()).collect();
+            for id in live { sh.stop.insert(id); }
+            sh.jobs.clear();
+            sh.done.clear();
+        }
+        for id in self.db.saved_ids(&self.dir).unwrap_or_default() {
+            for p in self.db.drop_downloads(&self.dir, &id).unwrap_or_default() { let _ = fs::remove_file(p); }
+        }
+        // Partial files and any other leftover in the download folder go as well.
+        if let Ok(rd) = fs::read_dir(&self.dir) {
+            for e in rd.flatten() { if e.file_type().is_ok_and(|t| t.is_file()) { let _ = fs::remove_file(e.path()); } }
+        }
+        let v = self.view(&self.shared.lock());
         (self.emit)("download", v.clone());
         (self.saved)();
         v
@@ -145,7 +166,7 @@ impl Downloader {
 
     fn run(self: Arc<Self>) {
         loop {
-            let track = 'pick: loop {
+            let (track, quality) = 'pick: loop {
                 let mut sh = self.shared.lock();
                 loop {
                     self.prune(&mut sh);
@@ -153,19 +174,20 @@ impl Downloader {
                     if let Some(i) = jobs.iter().position(|j| j.step == Step::Queued && !stop.contains(&j.track.id)) {
                         jobs[i].step = Step::Working;
                         let t = jobs[i].track.clone();
+                        let q = jobs[i].quality;
                         drop(sh);
                         self.tell();
-                        break 'pick t;
+                        break 'pick (t, q);
                     }
                     self.cv.wait_for(&mut sh, Duration::from_millis(500));
                 }
             };
-            self.work(track);
+            self.work(track, quality);
             if !self.gap.is_zero() { std::thread::sleep(self.gap); }
         }
     }
 
-    fn work(&self, track: Track) {
+    fn work(&self, track: Track, quality: Quality) {
         let id = track.id.clone();
         let mut audio: Option<Audio> = None;
         let mut total: u64 = 0;
@@ -178,7 +200,7 @@ impl Downloader {
 
             // A fresh address for every try: the last one either worked or was used up.
             if audio.is_none() {
-                match self.src.best(&id) {
+                match self.src.best(&id, quality) {
                     Ok(a) => {
                         let ext = if a.mime.contains("webm") { "webm" } else if a.mime.contains("mp4") { "m4a" } else { "audio" };
                         final_path = Some(self.dir.join(format!("{id}.{ext}")));
@@ -327,7 +349,7 @@ impl Downloader {
                 if let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == id) {
                     j.step = Step::Done; j.got = meta.len(); j.total = j.total.max(meta.len()); j.finished = Some(Instant::now());
                 }
-                let v = snapshot(&sh);
+                let v = self.view(&sh);
                 drop(sh);
                 crate::log(&format!("download {id}: saved {} bytes", meta.len()));
                 (self.emit)("download", v);
@@ -343,13 +365,13 @@ impl Downloader {
         d.min(self.wait_max).max(self.wait_min.min(d))
     }
     fn stopping(&self, id: &str) -> bool { self.shared.lock().stop.contains(id) }
-    fn tell(&self) { let v = snapshot(&self.shared.lock()); (self.emit)("download", v); }
+    fn tell(&self) { let v = self.view(&self.shared.lock()); (self.emit)("download", v); }
     fn progress(&self, id: &str, got: u64, total: u64) {
         let v = {
             let mut sh = self.shared.lock();
             let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == id) else { return };
             j.got = got; if total > 0 { j.total = total; }
-            snapshot(&sh)
+            self.view(&sh)
         };
         (self.emit)("download", v);
     }
@@ -357,8 +379,8 @@ impl Downloader {
         let v = {
             let mut sh = self.shared.lock();
             let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == id) else { return };
-            if j.step.active() { j.step = Step::Waiting(secs); }
-            snapshot(&sh)
+            if matches!(j.step, Step::Queued | Step::Working | Step::Waiting(_)) { j.step = Step::Waiting(secs); }
+            self.view(&sh)
         };
         (self.emit)("download", v);
     }
@@ -380,7 +402,7 @@ impl Downloader {
             if let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == id) {
                 j.step = Step::Failed(code.into()); j.finished = Some(Instant::now());
             }
-            snapshot(&sh)
+            self.view(&sh)
         };
         crate::log(&format!("download {id}: failed ({code})"));
         (self.emit)("download", v);
@@ -390,9 +412,18 @@ impl Downloader {
         let v = {
             let mut sh = self.shared.lock();
             sh.stop.remove(id);
-            snapshot(&sh)
+            self.view(&sh)
         };
         (self.emit)("download", v);
+    }
+    /// The jobs as the interface sees them, with what is saved on this device.
+    fn view(&self, sh: &Shared) -> Value {
+        let mut v = snapshot(sh);
+        let saved = self.db.downloads(&self.dir).unwrap_or_default();
+        let bytes: u64 = saved.iter().map(|k| k.size).sum();
+        v["saved"] = json!(saved);
+        v["bytes"] = json!(bytes);
+        v
     }
     /// Finished entries are only kept for a little while, to be shown once; the saved songs live in the library.
     fn prune(&self, sh: &mut Shared) {
@@ -464,10 +495,17 @@ mod tests {
 
     struct Fake { base: String, len: u64, mime: String, calls: AtomicUsize, vary: bool }
     impl Source for Fake {
-        fn best(&self, _id: &str) -> Result<Audio> {
+        fn best(&self, _id: &str, _quality: Quality) -> Result<Audio> {
             let n = self.calls.fetch_add(1, SeqCst) + 1;
             let url = if self.vary { format!("{}?try={n}", self.base) } else { self.base.clone() };
             Ok(Audio { url, len: self.len, mime: self.mime.clone(), bitrate: 136_000, dur_ms: 2500, loudness_db: 1.5 })
+        }
+    }
+    struct QualitySpy { seen: Arc<Mutex<Vec<Quality>>> }
+    impl Source for QualitySpy {
+        fn best(&self, _id: &str, quality: Quality) -> Result<Audio> {
+            self.seen.lock().push(quality);
+            Err(anyhow::anyhow!("unplayable"))
         }
     }
     fn read_req(c: &mut TcpStream) -> (String, HashMap<String, String>) {
@@ -517,7 +555,7 @@ mod tests {
         let dir = temp_dir("one");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm; codecs=\"opus\"".into(), calls: AtomicUsize::new(0), vary: false });
         let d = start(fake, db.clone(), &dir);
-        d.enqueue(&[track("vid00000001")]);
+        d.enqueue(&[track("vid00000001")], Quality::High);
         let j = wait_settled(&d, "vid00000001");
         assert_eq!(j["state"], "done", "{j}");
         assert_eq!(j["got"], data.len() as u64);
@@ -553,7 +591,7 @@ mod tests {
         let dir = temp_dir("refused");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm".into(), calls: AtomicUsize::new(0), vary: true });
         let d = start(fake.clone(), db, &dir);
-        d.enqueue(&[track("vid00000002")]);
+        d.enqueue(&[track("vid00000002")], Quality::High);
         assert_eq!(wait_settled(&d, "vid00000002")["state"], "done");
         assert_eq!(fake.calls.load(SeqCst), 2, "a refused address is replaced by a fresh one");
         let lines = seen.lock();
@@ -584,7 +622,7 @@ mod tests {
         let dir = temp_dir("resume");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm".into(), calls: AtomicUsize::new(0), vary: true });
         let d = start(fake.clone(), db, &dir);
-        d.enqueue(&[track("vid00000003")]);
+        d.enqueue(&[track("vid00000003")], Quality::High);
         assert_eq!(wait_settled(&d, "vid00000003")["state"], "done");
         let lines = seen.lock();
         assert_eq!(lines.len(), 2, "{lines:?}");
@@ -614,7 +652,7 @@ mod tests {
         let dir = temp_dir("restart");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm".into(), calls: AtomicUsize::new(0), vary: false });
         let d = start(fake, db, &dir);
-        d.enqueue(&[track("vid00000004")]);
+        d.enqueue(&[track("vid00000004")], Quality::High);
         assert_eq!(wait_settled(&d, "vid00000004")["state"], "done");
         assert_eq!(fs::read(dir.join("vid00000004.webm")).unwrap(), data);
         assert_eq!(seen.lock().len(), 2);
@@ -639,7 +677,7 @@ mod tests {
         let dir = temp_dir("busy");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm".into(), calls: AtomicUsize::new(0), vary: true });
         let d = start(fake, db, &dir);
-        d.enqueue(&[track("vid00000005")]);
+        d.enqueue(&[track("vid00000005")], Quality::High);
         assert_eq!(wait_settled(&d, "vid00000005")["state"], "done");
         assert_eq!(hits.load(SeqCst), 2);
         assert_eq!(fs::read(dir.join("vid00000005.webm")).unwrap(), data);
@@ -660,7 +698,7 @@ mod tests {
         let dir = temp_dir("remove");
         let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/webm".into(), calls: AtomicUsize::new(0), vary: false });
         let d = start(fake, db.clone(), &dir);
-        d.enqueue(&[track("vid00000006")]);
+        d.enqueue(&[track("vid00000006")], Quality::High);
         assert_eq!(wait_settled(&d, "vid00000006")["state"], "done");
         assert!(dir.join("vid00000006.webm").exists());
         let st = d.remove("vid00000006");
@@ -679,5 +717,57 @@ mod tests {
         assert_eq!(retry_after(" 12 "), Some(12));
         assert_eq!(retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), None);
         assert_eq!(retry_after(""), None);
+    }
+    #[test]
+    fn the_quality_asked_for_reaches_the_source_and_a_failed_song_can_be_retried_in_another() {
+        let db = Arc::new(Db::memory().unwrap());
+        let dir = temp_dir("quality");
+        let seen = Arc::new(Mutex::new(vec![]));
+        let spy = Arc::new(QualitySpy { seen: seen.clone() });
+        let d = Downloader::start(spy, db, dir, Arc::new(|_, _| {}), Arc::new(|| {}), Duration::ZERO, Duration::from_millis(5), Duration::from_millis(5), Duration::from_millis(20));
+        d.enqueue(&[track("vid00000010")], Quality::Small);
+        assert_eq!(wait_settled(&d, "vid00000010")["state"], "failed");
+        assert_eq!(*seen.lock(), vec![Quality::Small]);
+        // Asking again for a song that failed tries it once more, in the quality now asked for.
+        d.enqueue(&[track("vid00000010")], Quality::Aac);
+        let until = Instant::now() + Duration::from_secs(5);
+        while seen.lock().len() < 2 && Instant::now() < until { std::thread::sleep(Duration::from_millis(10)); }
+        assert_eq!(*seen.lock(), vec![Quality::Small, Quality::Aac]);
+    }
+    #[test]
+    fn saved_songs_are_listed_with_their_size_and_can_all_be_cleared() {
+        let data = bytes(25_000);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let d2 = data.clone();
+        std::thread::spawn(move || for c in l.incoming() {
+            let mut c = c.unwrap(); let _ = read_req(&mut c);
+            let _ = write!(c, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", d2.len() - 1, d2.len(), d2.len());
+            let _ = c.write_all(&d2);
+        });
+        let db = Arc::new(Db::memory().unwrap());
+        let dir = temp_dir("list");
+        let t = track("vid00000011");
+        db.put(std::slice::from_ref(&t)).unwrap();
+        let fake = Arc::new(Fake { base, len: data.len() as u64, mime: "audio/mp4".into(), calls: AtomicUsize::new(0), vary: false });
+        let d = start(fake, db.clone(), &dir);
+        d.enqueue(&[t], Quality::Aac);
+        assert_eq!(wait_settled(&d, "vid00000011")["state"], "done");
+        let st = d.state();
+        assert_eq!(st["bytes"], data.len() as u64);
+        let saved = st["saved"].as_array().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0]["id"], "vid00000011");
+        assert_eq!(saved[0]["name"], "Song vid00000011");
+        assert_eq!(saved[0]["by"], "Singer");
+        assert_eq!(saved[0]["size"], data.len() as u64);
+        assert!(dir.join("vid00000011.m4a").exists());
+        let st = d.clear();
+        assert_eq!(st["bytes"], 0);
+        assert_eq!(st["saved"], json!([]));
+        assert_eq!(st["done"], json!([]));
+        assert_eq!(st["jobs"], json!([]));
+        assert!(!dir.join("vid00000011.m4a").exists());
+        assert!(db.places().unwrap().get("vid00000011").is_none());
     }
 }

@@ -3,6 +3,7 @@
 use crate::model::*;
 use anyhow::{anyhow, bail, Result};
 use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::{collections::HashMap, time::{Duration, Instant}};
@@ -44,6 +45,19 @@ pub const F_VIDEOS: &str = "EgWKAQIQAWoKEAkQChAFEAMQBA==";
 pub const F_ALBUMS: &str = "EgWKAQIYAWoKEAkQChAFEAMQBA==";
 pub const F_ARTISTS: &str = "EgWKAQIgAWoKEAkQChAFEAMQBA==";
 pub const F_PLAYLISTS: &str = "EgWKAQIoAWoKEAkQChAFEAMQBA==";
+
+/// Which copy of a song to save for listening without a connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// The highest bitrate on offer, WebM/Opus when it is near the best.
+    #[default]
+    High,
+    /// The best AAC in MP4, for players that do not take Opus.
+    Aac,
+    /// The smallest stream on offer (about 50 kbps), to fit more songs on the device.
+    Small,
+}
 
 #[derive(Clone, Debug)]
 pub struct Audio {
@@ -279,7 +293,7 @@ impl Client {
             let i = (start + k) % PLAYERS.len();
             let c = &PLAYERS[i];
             if self.cooling(i) { continue; }
-            match self.player(id, &visitor, c, false) {
+            match self.player(id, &visitor, c, None) {
                 Ok(a) => {
                     self.health.lock().remove(&i);
                     self.prefer.lock().remove(id);
@@ -298,10 +312,10 @@ impl Client {
         if unplayable { bail!("unplayable"); }
         bail!("offline");
     }
-    /// Resolve the best audio stream there is for saving on this device: the highest bitrate, WebM/Opus when it is
-    /// among the best. Addresses are not kept, and each try starts with the client after the one that answered last,
-    /// so a saved song does not reuse a stream address that playback may still need.
-    pub fn audio_best(&self, id: &str) -> Result<Audio> {
+    /// Resolve the audio stream to save on this device in the quality asked for. Addresses are not kept, and each try
+    /// starts with the client after the one that answered last, so a saved song does not reuse a stream address that
+    /// playback may still need.
+    pub fn audio_best(&self, id: &str, quality: Quality) -> Result<Audio> {
         if crate::files::own(id) { bail!("local"); }
         if (0..PLAYERS.len()).all(|i| self.cooling(i)) { crate::log("download audio: every client is resting"); bail!("refused"); }
         let visitor = self.visitor().unwrap_or_default();
@@ -311,7 +325,7 @@ impl Client {
             let i = (start + k) % PLAYERS.len();
             let c = &PLAYERS[i];
             if self.cooling(i) { continue; }
-            match self.player(id, &visitor, c, true) {
+            match self.player(id, &visitor, c, Some(quality)) {
                 Ok(a) => {
                     self.health.lock().remove(&i);
                     self.prefer.lock().insert(id.into(), (i + 1) % PLAYERS.len());
@@ -359,7 +373,7 @@ impl Client {
         let wait = at.saturating_duration_since(Instant::now());
         if !wait.is_zero() { std::thread::sleep(wait); }
     }
-    fn player(&self, id: &str, visitor: &str, c: &Player, best: bool) -> std::result::Result<Audio, Why> {
+    fn player(&self, id: &str, visitor: &str, c: &Player, quality: Option<Quality>) -> std::result::Result<Audio, Why> {
         self.player_turn();
         let mut ctx = json!({
             "clientName": c.name, "clientVersion": c.version, "userAgent": c.ua,
@@ -373,7 +387,7 @@ impl Client {
             .send_json(json!({"videoId": id, "contentCheckOk": true, "racyCheckOk": true, "context": {"client": ctx}}))
             .map_err(|e| match e { ureq::Error::Status(code, _) => why_status(code), _ => Why::Offline })?
             .into_json().map_err(|_| Why::Unplayable)?;
-        if best { parse_player_best(&v) } else { parse_player(&v) }
+        match quality { Some(q) => parse_player_for(&v, q), None => parse_player(&v) }
     }
 }
 
@@ -388,11 +402,13 @@ fn why_status(code: u16) -> Why {
 
 /// Read the player's answer. A client that comes back without an address, or asks for the page to be reloaded, is no
 /// longer usable anonymously; a bot check is only a pause; a song that is not there stays a plain `Unplayable`.
-fn parse_player(v: &Value) -> std::result::Result<Audio, Why> { read_audio(v, false) }
-/// The same answer read for saving: every audio-only format counts, and the one with the highest bitrate wins,
-/// preferring WebM/Opus when bitrates are close enough to tie.
-fn parse_player_best(v: &Value) -> std::result::Result<Audio, Why> { read_audio(v, true) }
-fn read_audio(v: &Value, best: bool) -> std::result::Result<Audio, Why> {
+fn parse_player(v: &Value) -> std::result::Result<Audio, Why> { read_audio(v, None) }
+/// The same answer read for saving: every audio-only format counts, and the copy chosen follows the quality asked for.
+fn parse_player_for(v: &Value, quality: Quality) -> std::result::Result<Audio, Why> { read_audio(v, Some(quality)) }
+/// The highest quality there is, as saving used to choose it before there was a choice.
+#[cfg(test)]
+fn parse_player_best(v: &Value) -> std::result::Result<Audio, Why> { read_audio(v, Some(Quality::High)) }
+fn read_audio(v: &Value, quality: Option<Quality>) -> std::result::Result<Audio, Why> {
     let ps = &v["playabilityStatus"];
     let status = ps["status"].as_str().unwrap_or("");
     if status != "OK" {
@@ -404,19 +420,29 @@ fn read_audio(v: &Value, best: bool) -> std::result::Result<Audio, Why> {
         });
     }
     let audio: Vec<&Value> = v["streamingData"]["adaptiveFormats"].as_array().into_iter().flatten()
-        .filter(|f| f["mimeType"].as_str().is_some_and(|m| if best { m.starts_with("audio/") } else { m.starts_with("audio/mp4") })).collect();
+        .filter(|f| f["mimeType"].as_str().is_some_and(|m| match quality {
+            // Playback and the AAC choice take MP4 only; the other two take any audio-only stream.
+            None | Some(Quality::Aac) => m.starts_with("audio/mp4"),
+            Some(_) => m.starts_with("audio/"),
+        })).collect();
     if audio.is_empty() { return Err(Why::Unplayable); }
     let with_url: Vec<&Value> = audio.into_iter().filter(|f| f["url"].is_string()).collect();
-    let f = if with_url.is_empty() { return Err(Why::NeedsToken); } else if best {
-        with_url.into_iter().max_by_key(|f| {
+    let f = if with_url.is_empty() { return Err(Why::NeedsToken); } else { match quality {
+        // The smallest stream on offer, WebM/Opus on a near tie.
+        Some(Quality::Small) => with_url.into_iter().min_by_key(|f| {
             let bitrate = f["bitrate"].as_u64().unwrap_or(0);
-            // Opus in WebM reaches the same or a higher bitrate with less; on a near tie it is the better copy.
+            let webm = f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/webm"));
+            (bitrate / 1000 + u64::from(!webm) * 2, bitrate)
+        }).unwrap(),
+        // Every audio-only format counts; Opus in WebM reaches the same or a higher bitrate with less, so it wins a near tie.
+        Some(Quality::High) => with_url.into_iter().max_by_key(|f| {
+            let bitrate = f["bitrate"].as_u64().unwrap_or(0);
             let webm = f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/webm"));
             (bitrate / 1000 + u64::from(webm) * 8, bitrate)
-        }).unwrap()
-    } else {
-        with_url.into_iter().max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)).unwrap()
-    };
+        }).unwrap(),
+        // Playback and the AAC choice: the best MP4 stream there is.
+        _ => with_url.into_iter().max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)).unwrap(),
+    } };
     let num = |k: &str| f[k].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     // Without a length there is no telling when the file is complete.
     if num("contentLength") == 0 { return Err(Why::Unplayable); }
@@ -725,6 +751,33 @@ mod tests {
         assert_eq!(parse_player_best(&json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
             {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 136000, "contentLength": "30"}]}})).unwrap_err(), Why::NeedsToken);
         assert_eq!(parse_player_best(&json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": []}})).unwrap_err(), Why::Unplayable);
+    }
+    #[test]
+    fn saving_follows_the_quality_asked_for() {
+        let ok = json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "video/mp4; codecs=\"avc1\"", "url": "https://v", "bitrate": 900000, "contentLength": "99"},
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://aac-high", "bitrate": 130000, "contentLength": "20"},
+            {"mimeType": "audio/webm; codecs=\"opus\"", "url": "https://opus-high", "bitrate": 160000, "contentLength": "30"},
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "url": "https://aac-small", "bitrate": 50000, "contentLength": "8"},
+            {"mimeType": "audio/webm; codecs=\"opus\"", "url": "https://opus-small", "bitrate": 49000, "contentLength": "7"}
+        ]}});
+        assert_eq!(parse_player_for(&ok, Quality::High).unwrap().url, "https://opus-high");
+        let aac = parse_player_for(&ok, Quality::Aac).unwrap();
+        assert_eq!((aac.url.as_str(), aac.mime.as_str()), ("https://aac-high", "audio/mp4; codecs=\"mp4a.40.2\""));
+        assert_eq!(parse_player_for(&ok, Quality::Small).unwrap().url, "https://opus-small");
+        // No small WebM on offer: the small AAC stream still fits.
+        let aac_only = json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://aac-high", "bitrate": 130000, "contentLength": "20"},
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "url": "https://aac-small", "bitrate": 50000, "contentLength": "8"}
+        ]}});
+        assert_eq!(parse_player_for(&aac_only, Quality::Small).unwrap().url, "https://aac-small");
+        assert_eq!(parse_player_for(&aac_only, Quality::Aac).unwrap().url, "https://aac-high");
+        // Saving in small quality with only WebM on offer still works.
+        let webm_only = json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "audio/webm; codecs=\"opus\"", "url": "https://w", "bitrate": 136000, "contentLength": "30"}
+        ]}});
+        assert_eq!(parse_player_for(&webm_only, Quality::Aac).unwrap_err(), Why::Unplayable);
+        assert_eq!(parse_player_for(&webm_only, Quality::Small).unwrap().url, "https://w");
     }
     #[test]
     fn http_answers_are_told_apart() {

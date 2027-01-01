@@ -1,7 +1,7 @@
 <script>
   // Everything that was liked, or with `files` everything in the folders of this computer: the covers standing in a row, the songs below them.
   import First from '../parts/First.svelte'; import Head from '../parts/Head.svelte'; import Row from '../parts/Row.svelte'; import List from '../parts/List.svelte'; import Pile from '../parts/Pile.svelte'; import Spine from '../parts/Spine.svelte'; import Icon from '../parts/Icon.svelte'; import Seg from '../parts/Seg.svelte'; import { tap, bestMenu } from '../lib/from.js'; import { rise, sink } from '../lib/pop.js'
-  import { s, t, api, play, go, newList, ui, look, long, next, setAside, invoke, attempt, undoable, mobile } from '../lib/store.svelte.js'; import { hues, wheel } from '../lib/hues.svelte.js'; import { calm } from '../lib/spring.js'; import { onMount } from 'svelte';
+  import { s, t, api, play, go, newList, ui, look, long, next, setAside, invoke, attempt, undoable, mobile, download } from '../lib/store.svelte.js'; import { hues, wheel } from '../lib/hues.svelte.js'; import { calm } from '../lib/spring.js'; import { onMount } from 'svelte';
   // The row of standing pictures is heavy, so the page moves in before it is built.
   let ready = $state(false); onMount(() => { let r = requestAnimationFrame(() => r = requestAnimationFrame(() => ready = true)); return () => cancelAnimationFrame(r) })
   let { files = false } = $props(); let root = $state(null), lvl = $state(s.page.args?.k ?? ''); const D = $derived(s.disk), roots = $derived(D?.list ?? []), name = p => roots.find(r => r.path === p)?.name
@@ -14,6 +14,7 @@
   const to = (i, smooth) => box?.scrollTo({ top: Math.max(0, i) * RH, behavior: smooth && !calm() ? 'smooth' : 'auto' })
   const meta = x => sort === 'plays' ? t('plays', x.plays) : sort === 'bpm' ? (x.bpm ? `${x.bpm} BPM` : '') : ''
   const toggle = x => picked = picked.some(p => p.id === x.id) ? picked.filter(p => p.id !== x.id) : [...picked, x]
+  const pickedCloud = $derived(picked.filter(x => !String(x.id).startsWith('~')))
   const drop = (e, items) => { const r = e.currentTarget.getBoundingClientRect(); s.menu = { x: r.right, y: r.bottom + 6, top: r.top, right: true, items } }
   const from = $derived(files ? { k: 'files', name: root ? name(root) : '' } : { k: lvl || 'liked' }), start = (i, mix) => play(shown, i, mix, !files, from), one = i => tap(shown, i, from, !files)
   // Folders are looked at one by one, added and given up in one place.
@@ -40,7 +41,7 @@
     <div class="pl">{#if !flat && ready && shown.length}<Pile list={shown} {at} onat={to} onplay={one} />{/if}</div>
     <div class="ls"><div class="scroll nobar" data-nobar="1" bind:this={box} bind:clientHeight={vh} onscroll={() => y = box.scrollTop}><List items={shown} height={RH}>{#snippet row(x, i)}<Row track={x} mine={!files} stars={!files} meta={meta(x)} onplay={e => e.ctrlKey || picked.length ? toggle(x) : one(i)} />{#if picked.some(p => p.id === x.id)}<i class="pk"></i>{/if}{/snippet}</List>{#if flt && !shown.length}<p class="dim no">{t('nothing', flt)}</p>{:else if !shown.length && lvl}<div class="no"><p>{t(lvl === 'best' ? 'best_none' : 'lib_rest_none')}</p>{#if lvl === 'best' && s.lists.length}<button class="btn" aria-haspopup="menu" onclick={e => drop(e, bestMenu())}>{t('best_pick')}</button>{/if}</div>{/if}</div>
       {#if shown.length * RH > vh * 2}<Spine list={shown} top={y / (shown.length * RH)} view={vh / (shown.length * RH)} onat={f => to(f * shown.length - vh / RH / 2)} />{/if}</div>
-    {#if picked.length}<div class="bag glass" in:rise={{ y: 24, s: .94 }} out:sink={{ y: 14 }}><b>{t('count', picked.length)}</b><button class="btn hot" onclick={() => { play(picked, 0, false, !files, { k: 'picked' }); picked = [] }}><Icon n="tri" />{t('play')}</button><button class="btn" onclick={() => { next(picked); picked = [] }}>{t('play_next')}</button><button class="btn" onclick={() => { setAside(picked); picked = [] }}>{t('aside')}</button><button class="btn" onclick={() => { newList(picked); picked = [] }}>{t('q_save')}</button><button class="ib" aria-label={t('clear')} onclick={() => picked = []}><Icon n="close" /></button></div>{/if}
+    {#if picked.length}<div class="bag glass" in:rise={{ y: 24, s: .94 }} out:sink={{ y: 14 }}><b>{t('count', picked.length)}</b><button class="btn hot" onclick={() => { play(picked, 0, false, !files, { k: 'picked' }); picked = [] }}><Icon n="tri" />{t('play')}</button><button class="btn" onclick={() => { next(picked); picked = [] }}>{t('play_next')}</button><button class="btn" onclick={() => { setAside(picked); picked = [] }}>{t('aside')}</button><button class="btn" onclick={() => { newList(picked); picked = [] }}>{t('q_save')}</button>{#if !files && pickedCloud.length}<button class="btn" onclick={() => { download(pickedCloud); picked = [] }}><Icon n="save" />{t('dl_do', pickedCloud.length)}</button>{/if}<button class="ib" aria-label={t('clear')} onclick={() => picked = []}><Icon n="close" /></button></div>{/if}
   </section>{/if}
 </div>{/if}{/if}
 <style>

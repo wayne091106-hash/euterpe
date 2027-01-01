@@ -79,8 +79,9 @@ pub struct Settings { pub volume: f32, pub speed: f64, /// Let the pitch follow 
     pub script: bool, /// The list of favourites by the name it has on every device; empty finds it by what it is called, `-` is none.
     pub best: String, /// How the favourites weigh against songs that were only liked: 0 alike, 1 more, 2 alone.
     pub heed: u8, /// Fetch new versions by itself.
-    pub renew: bool, pub ui: Value }
-impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, /* Published installers start with YouTube's own player. */ official: option_env!("EUTERPE_OFFICIAL").is_some(), script: true, best: String::new(), heed: 1, renew: true, ui: json!({}) } } }
+    pub renew: bool, /// Quality of the copy saved for listening without a connection.
+    pub download_quality: euterpe_core::innertube::Quality, pub ui: Value }
+impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, /* Published installers start with YouTube's own player. */ official: option_env!("EUTERPE_OFFICIAL").is_some(), script: true, best: String::new(), heed: 1, renew: true, download_quality: euterpe_core::innertube::Quality::High, ui: json!({}) } } }
 
 /// A track with display fields worked out.
 pub fn view(t: &Track) -> Value {
