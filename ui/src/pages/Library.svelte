@@ -1,7 +1,7 @@
 <script>
   // Everything that was liked, or with `files` everything in the folders of this computer: the covers standing in a row, the songs below them.
   import First from '../parts/First.svelte'; import Head from '../parts/Head.svelte'; import Row from '../parts/Row.svelte'; import List from '../parts/List.svelte'; import Pile from '../parts/Pile.svelte'; import Spine from '../parts/Spine.svelte'; import Icon from '../parts/Icon.svelte'; import Seg from '../parts/Seg.svelte'; import { tap, bestMenu } from '../lib/from.js'; import { rise, sink } from '../lib/pop.js'
-  import { s, t, api, play, go, newList, ui, look, long, next, setAside, invoke, attempt, undoable, mobile, download } from '../lib/store.svelte.js'; import { hues, wheel } from '../lib/hues.svelte.js'; import { calm } from '../lib/spring.js'; import { onMount } from 'svelte';
+  import { s, t, api, play, go, newList, ui, look, long, next, setAside, invoke, attempt, undoable, mobile, download, dlOk } from '../lib/store.svelte.js'; import { hues, wheel } from '../lib/hues.svelte.js'; import { calm } from '../lib/spring.js'; import { onMount } from 'svelte';
   // The row of standing pictures is heavy, so the page moves in before it is built.
   let ready = $state(false); onMount(() => { let r = requestAnimationFrame(() => r = requestAnimationFrame(() => ready = true)); return () => cancelAnimationFrame(r) })
   let { files = false } = $props(); let root = $state(null), lvl = $state(s.page.args?.k ?? ''); const D = $derived(s.disk), roots = $derived(D?.list ?? []), name = p => roots.find(r => r.path === p)?.name
@@ -14,7 +14,7 @@
   const to = (i, smooth) => box?.scrollTo({ top: Math.max(0, i) * RH, behavior: smooth && !calm() ? 'smooth' : 'auto' })
   const meta = x => sort === 'plays' ? t('plays', x.plays) : sort === 'bpm' ? (x.bpm ? `${x.bpm} BPM` : '') : ''
   const toggle = x => picked = picked.some(p => p.id === x.id) ? picked.filter(p => p.id !== x.id) : [...picked, x]
-  const pickedCloud = $derived(picked.filter(x => !String(x.id).startsWith('~'))), shownCloud = $derived(shown.filter(x => !String(x.id).startsWith('~')))
+  const pickedCloud = $derived(picked.filter(x => !String(x.id).startsWith('~') && dlOk(x))), shownCloud = $derived(shown.filter(x => !String(x.id).startsWith('~') && dlOk(x)))
   const drop = (e, items) => { const r = e.currentTarget.getBoundingClientRect(); s.menu = { x: r.right, y: r.bottom + 6, top: r.top, right: true, items } }
   const from = $derived(files ? { k: 'files', name: root ? name(root) : '' } : { k: lvl || 'liked' }), start = (i, mix) => play(shown, i, mix, !files, from), one = i => tap(shown, i, from, !files)
   // Folders are looked at one by one, added and given up in one place.

@@ -24,6 +24,8 @@ const MAX_ERRORS: u32 = 5;
 const MAX_REFUSALS: u32 = 4;
 const MAX_BUSY: u32 = 6;
 const KEEP_FINISHED: Duration = Duration::from_secs(25);
+/// Songs longer than this (15 minutes) are not downloaded: they are mixes or videos and take too much room.
+pub const MAX_SECONDS: u32 = 900;
 
 /// Where the audio comes from. The real one asks the catalogue client; tests hand out their own addresses.
 pub trait Source: Send + Sync { fn best(&self, id: &str, quality: Quality) -> Result<Audio>; }
@@ -84,7 +86,7 @@ impl Downloader {
         self.prune(&mut sh);
         let mut woke = false;
         for t in tracks {
-            if own(&t.id) || sh.done.contains(&t.id) { continue; }
+            if own(&t.id) || sh.done.contains(&t.id) || t.dur > MAX_SECONDS { continue; }
             if let Some(j) = sh.jobs.iter_mut().find(|j| j.track.id == t.id) {
                 if matches!(j.step, Step::Failed(_)) { j.step = Step::Queued; j.quality = quality; j.finished = None; j.got = 0; woke = true; }
                 continue;
@@ -717,6 +719,20 @@ mod tests {
         assert_eq!(retry_after(" 12 "), Some(12));
         assert_eq!(retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), None);
         assert_eq!(retry_after(""), None);
+    }
+    #[test]
+    fn a_song_longer_than_fifteen_minutes_is_not_queued() {
+        let db = Arc::new(Db::memory().unwrap());
+        let dir = temp_dir("long");
+        let seen = Arc::new(Mutex::new(vec![]));
+        let spy = Arc::new(QualitySpy { seen: seen.clone() });
+        let d = Downloader::start(spy, db, dir, Arc::new(|_, _| {}), Arc::new(|| {}), Duration::ZERO, Duration::from_millis(5), Duration::from_millis(5), Duration::from_millis(20));
+        let long = Track { dur: MAX_SECONDS + 1, ..track("vid00000020") };
+        let edge = Track { dur: MAX_SECONDS, ..track("vid00000021") };
+        d.enqueue(&[long], Quality::High);
+        assert!(d.state()["jobs"].as_array().unwrap().is_empty());
+        d.enqueue(&[edge], Quality::High);
+        assert_eq!(d.state()["jobs"].as_array().unwrap().len(), 1);
     }
     #[test]
     fn the_quality_asked_for_reaches_the_source_and_a_failed_song_can_be_retried_in_another() {

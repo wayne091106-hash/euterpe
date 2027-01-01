@@ -179,6 +179,7 @@ const W = {
   dl_stop: ['取消', '取消', 'Cancel', 'やめる'],
   dl_wait: ['YouTube 要求稍等，{0} 秒後繼續', 'YouTube 要求稍等，{0} 秒后继续', 'YouTube asked for a pause. Resuming in {0} s', 'YouTube の依頼で {0} 秒お待ちください'],
   dl_rest: ['稍等一下', '稍等一下', 'Resting a moment', '少し待機中'],
+  dl_too_long: ['超過 15 分鐘的影片或合輯不下載', '超过 15 分钟的影片或合集不下载', 'Videos or mixes longer than 15 minutes are not downloaded', '15 分を超える動画・ミックスはダウンロードしません'],
   dl_err_offline: ['沒有網路', '没有网络', 'No connection', 'オフラインです'],
   dl_err_refused: ['YouTube 拒絕了，稍後再試', 'YouTube 拒绝了，稍后重试', 'YouTube refused. Try again later', 'YouTube に拒否されました。あとでお試しください'],
   dl_err_busy: ['YouTube 太忙了，稍後再試', 'YouTube 太忙了，稍后重试', 'YouTube is busy. Try again later', 'YouTube が混み合っています。あとでお試しください'],
