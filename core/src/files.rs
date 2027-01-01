@@ -173,6 +173,28 @@ impl Db {
     }
     pub fn file_counts(&self) -> Result<HashMap<String, usize>> { let c = self.c.lock(); let mut s = c.prepare("SELECT root,COUNT(DISTINCT id) FROM files WHERE root<>'' AND id<>'' GROUP BY root")?; let v = s.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?.collect::<rusqlite::Result<_>>()?; Ok(v) }
     pub fn drop_root(&self, root: &Path) -> Result<()> { self.c.lock().execute("DELETE FROM files WHERE root=?1", [text(root)])?; self.rematch(&Shelf(HashMap::new())) }
+    /// A song saved for listening without a connection. It lives beside the cache, outside every folder of the person's,
+    /// so it is not listed as one of their folders but plays like any file they own.
+    pub fn add_download(&self, id: &str, path: &Path, size: i64, at: i64, dur_ms: i64, gain: Option<f32>) -> Result<()> {
+        let existed = { let c = self.c.lock(); let n: i64 = c.query_row("SELECT COUNT(*) FROM files WHERE path=?1", [text(path)], |r| r.get(0))?; c.execute("INSERT INTO files(path,id,size,at,dur,gain,no,root) VALUES(?1,?2,?3,?4,?5,?6,0,'') ON CONFLICT(path) DO UPDATE SET id=excluded.id,size=excluded.size,at=excluded.at,dur=excluded.dur,gain=excluded.gain,no=0,root=''",
+            params![text(path), id, size, at, dur_ms, gain])?; n };
+        if existed == 0 { self.stir.store(true, std::sync::atomic::Ordering::Relaxed); }
+        Ok(())
+    }
+    /// Ids of the songs saved for listening without a connection, in the folder given.
+    pub fn saved_ids(&self, dir: &Path) -> Result<Vec<String>> {
+        let c = self.c.lock(); let mut s = c.prepare("SELECT id,path FROM files WHERE root='' AND id<>''")?;
+        let l = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(l.into_iter().filter(|(_, p)| Path::new(p).starts_with(dir)).map(|(id, _)| id).collect())
+    }
+    /// Forget the saved copies of a song in the folder given, and hand back the files to delete.
+    pub fn drop_downloads(&self, dir: &Path, id: &str) -> Result<Vec<PathBuf>> {
+        let c = self.c.lock(); let mut s = c.prepare("SELECT path FROM files WHERE root='' AND id=?1")?;
+        let paths: Vec<PathBuf> = s.query_map([id], |r| r.get::<_, String>(0))?.filter_map(|p| p.ok()).map(PathBuf::from).filter(|p| p.starts_with(dir)).collect();
+        for p in &paths { c.execute("DELETE FROM files WHERE path=?1", [text(p)])?; }
+        if !paths.is_empty() { self.stir.store(true, std::sync::atomic::Ordering::Relaxed); }
+        Ok(paths)
+    }
     pub fn set_gain(&self, p: &Path, g: f32) -> Result<()> { self.c.lock().execute("UPDATE files SET gain=?2 WHERE path=?1", params![text(p), g])?; Ok(()) }
 }
 fn tick_from(all: &[Seen], part: &[Seen]) -> usize { (part.as_ptr() as usize - all.as_ptr() as usize) / std::mem::size_of::<Seen>() }

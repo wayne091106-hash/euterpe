@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc}, time::Duration};
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-pub struct App { pub client: Arc<Client>, pub db: Arc<Db>, pub player: Arc<Player>, pub agent: ureq::Agent, pub dir: PathBuf, pub emit: Emit, pub hush: AtomicBool, /// The page that asked has been left.
+pub struct App { pub client: Arc<Client>, pub db: Arc<Db>, pub player: Arc<Player>, pub downloader: Arc<euterpe_core::download::Downloader>, pub agent: ureq::Agent, pub dir: PathBuf, pub emit: Emit, pub hush: AtomicBool, /// The page that asked has been left.
     pub away: AtomicBool, pub asking: AtomicBool, pub learning: AtomicBool, pub keeping: Mutex<()>, /// Songs whose address was copied lately, newest first.
     pub copied: Mutex<Vec<euterpe_core::model::Track>>, pub importing: AtomicBool, pub growing: AtomicBool, pub tried: Mutex<HashSet<String>>, pub share: share::Share, pub known: Mutex<(i64, Vec<(Value, euterpe_core::names::Key, euterpe_core::names::Key, f32)>)>, eyes: AtomicU64, /// Folders of the person's own are being read, and have to be read once more.
     pub scanning: AtomicBool, pub rescan: AtomicBool, pub reading: Mutex<(usize, usize)>, /// Files dropped on the window that the page may read.
@@ -288,7 +288,7 @@ pub fn run() {
     })
     .setup(move |t| {
         let h = t.handle().clone(); let dir = std::env::var_os("EUTERPE_DATA").map(PathBuf::from).unwrap_or(t.path().app_local_data_dir()?);
-        for d in ["audio", "covers"] { std::fs::create_dir_all(dir.join(d))?; }
+        for d in ["audio", "covers", "audio-downloads"] { std::fs::create_dir_all(dir.join(d))?; }
         euterpe_core::log_to(&dir); { let old = std::panic::take_hook(); std::panic::set_hook(Box::new(move |i| { euterpe_core::log(&format!("panic: {i}")); old(i); })); }
         // A library that cannot be read must not keep the program from starting. Without any place to write, this session lives in memory.
         let (db, restored) = match Db::open_kept(&dir) { Ok((d, r)) => (d, r.map(|at| json!({"from": (at > 0).then_some(at), "lasting": true}))), Err(e) => { euterpe_core::log(&format!("library: {e}")); (Db::memory()?, Some(json!({"from": null, "lasting": false}))) } };
@@ -299,8 +299,9 @@ pub fn run() {
         let eh = h.clone();
         let emit: Emit = Arc::new(move |n, v| { if n == "state" { let _ = tx.lock().send(v.clone()); } if n == "pos" && away() { return; } if eh.get_webview_window("main").is_some() || eh.get_webview_window("words").is_some() { let _ = eh.emit(n, v); } });
         let sh = h.clone(); let player = Player::new(client.clone(), db.clone(), dir.join("audio"), emit.clone(), Arc::new(move || !away() && sh.get_webview_window("main").is_some()));
+        let downloader = euterpe_core::download::Downloader::new(client.clone(), db.clone(), dir.join("audio-downloads"), emit.clone(), { let p = player.clone(); Arc::new(move || p.replaced()) });
         let lang = player.settings.lock().ui["lang"].as_str().unwrap_or("zh-TW").to_string(); client.set_language(&lang);
-        let app = Arc::new(App { client, db, player, agent: euterpe_core::innertube::agent(), dir, emit, hush: AtomicBool::new(false), away: AtomicBool::new(false), asking: AtomicBool::new(false), learning: AtomicBool::new(false), keeping: Mutex::new(()), copied: Default::default(), importing: AtomicBool::new(false), growing: AtomicBool::new(false), tried: Default::default(), share: share::Share::new(), known: Default::default(), eyes: AtomicU64::new(0), scanning: AtomicBool::new(false), rescan: AtomicBool::new(false), reading: Default::default(), dropped: Default::default() });
+        let app = Arc::new(App { client, db, player, downloader, agent: euterpe_core::innertube::agent(), dir, emit, hush: AtomicBool::new(false), away: AtomicBool::new(false), asking: AtomicBool::new(false), learning: AtomicBool::new(false), keeping: Mutex::new(()), copied: Default::default(), importing: AtomicBool::new(false), growing: AtomicBool::new(false), tried: Default::default(), share: share::Share::new(), known: Default::default(), eyes: AtomicU64::new(0), scanning: AtomicBool::new(false), rescan: AtomicBool::new(false), reading: Default::default(), dropped: Default::default() });
         t.manage(app.clone()); account::attach(&h); app.share_start(); { let app = app.clone(); std::thread::spawn(move || app.warm()); }
         #[cfg(target_os = "android")]
         phone::follow(&h, rx);

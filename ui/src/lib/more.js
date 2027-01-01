@@ -164,6 +164,26 @@ const W = {
   fl_sub_m: ['MP3、FLAC、WAV、AAC、ALAC、OGG、Opus 都能放，檔案留在原來的位置。', 'MP3、FLAC、WAV、AAC、ALAC、OGG、Opus 都能放，文件留在原来的位置。', 'Plays MP3, FLAC, WAV, AAC, ALAC, OGG and Opus. Files stay where they are.', 'MP3、FLAC、WAV、AAC、ALAC、OGG、Opusを再生できます。ファイルは元の場所のままです。'],
   mute: ['靜音', '静音', 'Mute', 'ミュート'], unmute: ['取消靜音', '取消静音', 'Unmute', 'ミュート解除'],
   go_back: ['返回', '返回', 'Back', '戻る'],
+  // Songs kept on this device, to be heard without a connection.
+  dl_save: ['下載到這台', '下载到这台', 'Download to this device', 'この端末にダウンロード'],
+  dl_remove: ['刪除下載', '删除下载', 'Remove download', 'ダウンロードを削除'],
+  dl_cancel: ['取消下載', '取消下载', 'Cancel download', 'ダウンロードを中止'],
+  dl_retry: ['重新下載', '重新下载', 'Try downloading again', 'もう一度ダウンロード'],
+  dl_added: ['已排入下載 {0} 首', '已排入下载 {0} 首', 'Queued for download: {0}', '{0}曲をダウンロードします'],
+  dl_done: ['〈{0}〉下載完成，沒有網路也能聽了', '《{0}》下载完成，没有网络也能听了', '“{0}” is saved for offline listening', '〈{0}〉を保存しました。オフラインでも聴けます'],
+  dl_failed: ['〈{0}〉下載失敗', '《{0}》下载失败', 'Couldn’t download “{0}”', '〈{0}〉をダウンロードできませんでした'],
+  dl_pick: ['勾選下載', '勾选下载', 'Select to download', '選んでダウンロード'],
+  dl_sel: ['已選 {0} 首', '已选 {0} 首', 'Selected: {0}', '{0}曲を選択中'],
+  dl_do: ['下載 {0} 首', '下载 {0} 首', 'Download {0}', '{0}曲を保存'],
+  dl_all: ['全選', '全选', 'Select all', 'すべて選ぶ'],
+  dl_stop: ['取消', '取消', 'Cancel', 'やめる'],
+  dl_wait: ['YouTube 要求稍等，{0} 秒後繼續', 'YouTube 要求稍等，{0} 秒后继续', 'YouTube asked for a pause. Resuming in {0} s', 'YouTube の依頼で {0} 秒お待ちください'],
+  dl_rest: ['稍等一下', '稍等一下', 'Resting a moment', '少し待機中'],
+  dl_err_offline: ['沒有網路', '没有网络', 'No connection', 'オフラインです'],
+  dl_err_refused: ['YouTube 拒絕了，稍後再試', 'YouTube 拒绝了，稍后重试', 'YouTube refused. Try again later', 'YouTube に拒否されました。あとでお試しください'],
+  dl_err_busy: ['YouTube 太忙了，稍後再試', 'YouTube 太忙了，稍后重试', 'YouTube is busy. Try again later', 'YouTube が混み合っています。あとでお試しください'],
+  dl_err_unplayable: ['這首不能下載', '这首不能下载', 'This song can’t be downloaded', 'この曲はダウンロードできません'],
+  dl_err_failed: ['下載失敗', '下载失败', 'Download failed', 'ダウンロードに失敗しました'],
 }
 const at = { 'zh-TW': 0, 'zh-CN': 1, en: 2, ja: 3 }
 export const add = tables => { for (const [l, i] of Object.entries(at)) for (const k in W) tables[l][k] = W[k][i] }

@@ -3,6 +3,7 @@
 pub mod blend;
 pub mod cloud;
 pub mod db;
+pub mod download;
 pub mod dsp;
 pub mod ear;
 pub mod engine;

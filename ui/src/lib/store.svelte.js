@@ -9,7 +9,7 @@ import { away } from './sight.svelte.js'
 export const s = $state({
   now: { track: null, time: { pos: 0, dur: 0, playing: false, waiting: false, loaded: 0 }, liked: false, repeat: 'off', shuffle: false, speed: 1, volume: .8, sleep: null, embed: false, error: null, next: null, rev: 0 },
   set: null, liked: new Set(), lists: [], page: { name: 'today' }, back: [], full: false, side: false, focus: null, toast: null, menu: null, ask: null, lyrics: null, pig: null, score: null, cap: null, hold: false, job: null, account: null, libRev: 0, homeRev: 0, q: { at: 0, list: [], rev: -1 }, aside: [], cloud: null, copied: [], start: 0, typed: '', seat: null, hearing: null, disk: null, drag: { on: false, sound: false, at: -1e9 }, held: null, lit: true, flick: null, vol: null,
-  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, best: { id: null, ids: new Set(), auto: true }, renew: null, found: null, sheet: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
+  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, best: { id: null, ids: new Set(), auto: true }, renew: null, downloads: { jobs: [], done: [] }, found: null, sheet: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
 })
 const UI = { theme: 'auto', mode: 'dark', redraw: true, lang: guess(), vert: true, motion: true, sky: 'auto', found: [], tap: 'list' }
 export const THEMES = ['field', 'sail', 'ecl', 'rain', 'dome', 'roof', 'plain']
@@ -82,6 +82,10 @@ export async function again() { const tr = s.now.track, id = tr?.id; if (!id) re
 export function toast(text, act) { const id = Math.random(); s.toast = { id, text, act }; setTimeout(() => { if (s.toast?.id === id) s.toast = null }, act ? 7000 : 2600) }
 export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_sound', 'no_folder', 'no_device', 'denied', 'full', 'renew_failed'].includes(k) ? t(k) : t('failed') }
 export const attempt = async (p, ok) => { try { const r = await p; if (ok) toast(ok); return r } catch (e) { toast(explain(e)) } }
+/** Songs kept on this device, to be heard without a connection. The player reports its progress as events. */
+export const download = tracks => { const l = Array.isArray(tracks) ? tracks : [tracks]; return l.length ? attempt(api('download', { tracks: $state.snapshot(l) }), t('dl_added', l.length)) : Promise.resolve() }
+export const cancelDownload = ids => attempt(api('download_cancel', { ids }))
+export const removeDownload = id => attempt(api('download_remove', { id }))
 
 let saving
 export function save(patch) { Object.assign(s.set, patch); clearTimeout(saving); const send = () => api('set', patch); 'eq' in patch || 'volume' in patch || 'speed' in patch ? send() : (saving = setTimeout(send, 60)) }
@@ -141,6 +145,7 @@ export async function openTrackMenu(e, track, extra = {}) {
   const here = track.id.startsWith('~'), path = s.disk?.able ? await api('file_of', { id: track.id }).catch(() => null) : null
   // Every playlist is offered, and the ones that hold the song already say so.
   const have = new Set(s.lists.length ? await api('lists_of', { id: track.id }).catch(() => []) : []), file = l => { const on = have.has(l.id), put = () => api('add_to', { id: l.id, tracks: [plain] }).then(refreshLists), out = () => api('remove_from', { id: l.id, track: plain.id }).then(refreshLists); return { label: l.name, on, run: async () => { if (await attempt((on ? out : put)().then(() => 1))) undoable(t(on ? 'out_of' : 'added_to', l.name), on ? put : out) } } }
+  const dl = (() => { if (here) return null; const j = s.downloads.jobs.find(x => x.id === track.id), done = s.downloads.done.includes(track.id); if (j && ['queued', 'working', 'waiting'].includes(j.state)) return { label: t('dl_cancel'), run: () => cancelDownload([track.id]) }; if (j && j.state === 'failed') return { label: t('dl_retry'), run: () => download([plain]) }; if (done) return { label: t('dl_remove'), run: () => removeDownload(track.id) }; return { label: t('dl_save'), run: () => download([plain]) } })()
   s.menu = { id: track.id, x: pt ? cx : r.right, y: pt ? cy : r.bottom + 4, top: pt ? undefined : r.top, right: !pt, items: [
     { label: t('play_next'), run: () => attempt(api('enqueue', { tracks: [plain], next: true }), t('queued')) }, { label: t('play_last'), run: () => attempt(api('enqueue', { tracks: [plain] }), t('queued')) }, { label: t('to_aside'), run: () => setAside([plain]) }, { label: t('radio'), run: () => radio(plain) }, null,
     { label: s.liked.has(track.id) ? t('unlike') : t('like'), run: () => like(plain) }, { label: t(s.best.ids.has(track.id) ? 'best_off' : 'best_on'), run: () => star(plain) },
@@ -149,6 +154,7 @@ export async function openTrackMenu(e, track, extra = {}) {
     { label: t('song_page'), run: () => go('song', { track: plain }) },
     track.artistId && { label: t('go_artist'), run: () => go('open', { id: track.artistId, kind: 'artist' }) }, track.albumId && { label: t('go_album'), run: () => go('open', { id: track.albumId, kind: 'album' }) },
     less(plain, extra),
+    ...(dl ? [dl] : []),
     path && { label: t('fl_show'), run: () => attempt(api('show_file', { id: track.id })) },
     ...(here ? [] : [{ label: t('open_yt'), run: () => invoke('open', { url: `https://www.youtube.com/watch?v=${track.id}` }).catch(() => toast(t('failed'))) }, { label: t('copy_link'), run: () => { own.add(track.id); copy(`https://music.youtube.com/watch?v=${track.id}`) } }]),
     extra.remove && { label: t('remove'), run: extra.remove },
@@ -172,6 +178,8 @@ export async function boot() {
   s.set = await api('settings'); Object.assign(ui, UI, s.set.ui); if (!s.set.ui?.cast) look({ cast: 1, theme: 'auto' }); if (s.set.ui && !s.set.ui.sky && s.set.ui.snow === false) ui.sky = 'off'; if (!THEMES.includes(ui.theme)) ui.theme = 'auto'; s.world = ui.theme !== 'auto' ? ui.theme : THEMES.includes(localStorage.world) ? localStorage.world : 'field'; if (!s.set.ui?.lang) look({ lang: ui.lang })
   s.liked = new Set(await api('liked_ids')); refreshLists(); loadBest(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t(e.payload.why === 'file' ? 'passed_file' : 'passed', e.payload.name)));
   api('folders').then(v => s.disk = v).catch(() => {}); listen('folders', e => s.disk = e.payload); listen('found', e => { s.found = e.payload; if (e.payload.asked && !e.payload.allowed) toast(t('fl_no')) })
+  api('downloads').then(v => s.downloads = v).catch(() => {})
+  listen('download', e => { const was = new Map((s.downloads?.jobs ?? []).map(j => [j.id, j.state])), next = e.payload, jobs = next.jobs ?? []; s.downloads = { jobs, done: next.done ?? [] }; for (const j of jobs) { const had = was.get(j.id); if (j.state === 'done' && had && had !== 'done') toast(t('dl_done', j.name)); else if (j.state === 'failed' && had && had !== 'failed') toast(t('dl_failed', j.name)) } })
   listen('opened', e => { const { error, folder, n } = e.payload; if (error) toast(explain(error)); else if (folder && !mobile) toast(t('fl_open', n), { label: t('fl_keep'), run: async () => { s.disk = await api('add_folder', { path: folder }); go('files') } }) })
   api('renewal').then(v => { s.renew = v; if (v.was) toast(t('rn_done', v.now)) }).catch(() => {}); listen('renew', e => s.renew = e.payload)
   if (!mobile) { listen('drag', e => s.drag = { ...s.drag, ...e.payload, at: performance.now() })
