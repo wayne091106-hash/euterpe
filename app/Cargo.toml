@@ -1,6 +1,6 @@
 [package]
 name = "euterpe"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
 description = "A music player"
 license = "GPL-3.0-only"
