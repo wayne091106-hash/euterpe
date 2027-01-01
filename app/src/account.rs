@@ -3,9 +3,9 @@
 mod imp {
     use crate::App; use std::{sync::{Arc, OnceLock}, time::Duration}; use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
     const KEEP: [&str; 14] = ["SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID", "LOGIN_INFO", "__Secure-1PSIDTS", "__Secure-3PSIDTS", "SIDCC", "__Secure-3PSIDCC"];
-    /// A run with its own data folder has its own session.
+    /// A run with its own data folder has its own session, and so has a build under another identifier.
     static NAME: OnceLock<String> = OnceLock::new();
-    pub fn place(dir: &std::path::Path) { let _ = NAME.set(if std::env::var_os("EUTERPE_DATA").is_some() { use sha1::Digest; format!("Euterpe {}", sha1::Sha1::digest(dir.to_string_lossy().as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect::<String>()) } else { "Euterpe".into() }); }
+    pub fn place(dir: &std::path::Path) { let _ = NAME.set(if std::env::var_os("EUTERPE_DATA").is_some() || !dir.ends_with("app.euterpe.player") { use sha1::Digest; format!("Euterpe {}", sha1::Sha1::digest(dir.to_string_lossy().as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect::<String>()) } else { "Euterpe".into() }); }
     fn slot(i: usize) -> Option<keyring::Entry> { keyring::Entry::new(NAME.get().map_or("Euterpe", |s| s), &format!("session-{i}")).ok() }
     /// Credential stores cap entry size, so the value is split.
     fn write(s: &str) { let n = s.len().div_ceil(1000); for (i, c) in s.as_bytes().chunks(1000).enumerate() { if let (Some(e), Ok(c)) = (slot(i), std::str::from_utf8(c)) { let _ = e.set_password(c); } } for i in n..12 { if let Some(e) = slot(i) { let _ = e.delete_credential(); } } }

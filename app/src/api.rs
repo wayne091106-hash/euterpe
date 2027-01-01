@@ -1,7 +1,7 @@
 //! Everything the interface can ask for.
 use crate::{account, player::*, App};
 use anyhow::{anyhow, bail, Result};
-use euterpe_core::{blend, import, innertube::*, love, lyrics, model::*, names, now_ms, taste, titles};
+use euterpe_core::{import, innertube::*, love, lyrics, model::*, names, now_ms, taste, titles};
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, sync::{atomic::Ordering::Relaxed, Arc}};
 
@@ -17,62 +17,8 @@ impl App {
         if let Some((t, v)) = &old { if now_ms() - t < fresh_ms { return Ok(v.clone()); } }
         match get() { Ok(v) => { let _ = self.db.set_kv(&k, &serde_json::to_string(&(now_ms(), &v))?); Ok(v) } Err(e) => match old { Some((t, mut v)) => { if v.is_object() { v["stale"] = json!(t); } Ok(v) } None => Err(e) } }
     }
-    fn home(&self, a: &Value) -> Result<Value> {
-        let (near, mut sig) = (self.db.near()?, self.db.signals()?);
-        let ids: HashSet<String> = near.values().flatten().map(|x| x.0.clone()).chain(sig.keys().cloned()).collect();
-        let tracks = self.db.get(&ids.into_iter().collect::<Vec<_>>())?; self.lean(&mut sig, &tracks, &near); // A song that was only a file and is not there any more cannot be offered.
-        sig.retain(|k, _| !euterpe_core::files::own(k) || self.player.file_of(k).is_some()); let sig = sig;
-        let w: HashMap<String, f32> = sig.iter().map(|(k, v)| (k.clone(), taste::worth(v))).collect();
-        let groups = taste::clusters(&near, &w, &tracks, 6);
-        let explore = a["explore"].as_f64().map(|x| x as f32).unwrap_or(self.player.settings.lock().explore);
-        let salt = a["salt"].as_u64().unwrap_or(0) ^ (now_ms() / 86_400_000) as u64;
-        let mut skip: HashSet<String> = HashSet::new();
-        let opt = |cluster, limit, skip: &HashSet<String>| { let o = taste::Options { explore, limit, exclude: skip, now: now_ms(), salt, cluster, tune: Default::default() }; taste::recommend(&near, &sig, &tracks, &groups, &o) };
-        let picks = opt(None, 25, &skip); skip.extend(picks.iter().map(|p| p.track.id.clone()));
-        let mixes: Vec<Value> = groups.iter().enumerate().filter_map(|(i, g)| {
-            let new = opt(Some(i), 24, &skip); if new.len() < 5 { return None; }
-            // Two familiar songs, then one new: easy to leave running.
-            let mut old: Vec<&Track> = g.seeds.iter().filter_map(|s| tracks.get(s)).filter(|t| taste::is_song(t)).take(24).collect(); let k = old.len().max(1); old.rotate_left((salt as usize * 7) % k);
-            let (mut o, mut n, mut list) = (old.into_iter(), new.iter(), vec![]);
-            while list.len() < 36 { let c = [o.next(), n.next().map(|p| &p.track)]; if c.iter().all(|x| x.is_none()) { break; } list.extend(c.into_iter().flatten()); }
-            Some(json!({"id": i, "artists": g.artists, "tracks": list.into_iter().map(view).collect::<Vec<_>>()}))
-        }).collect();
-        // Songs they value but have not heard for a while.
-        let mut again: Vec<(&String, f32)> = sig.iter().filter(|(_, s)| !s.blocked && s.liked.is_some() && now_ms() - s.last > 21 * 86_400_000).map(|(k, s)| (k, taste::worth(s) + shuffle(k, salt))).collect();
-        again.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-        let again: Vec<Track> = again.into_iter().filter_map(|(k, _)| tracks.get(k)).filter(|t| taste::is_song(t)).take(18).cloned().collect();
-        let start = if sig.len() < 4 { self.kept("home", 6 * 3_600_000, || Ok(json!({"sections": self.client.browse("FEmusic_home")?.sections.iter().map(section).collect::<Vec<_>>()}))).unwrap_or(json!({"sections": []})) } else { json!({"sections": []}) };
-        Ok(json!({"picks": picks.iter().map(|p| { let mut v = view(&p.track); if let Some(b) = p.because.as_ref().and_then(|b| tracks.get(b)) { v["because"] = view(b); } v }).collect::<Vec<_>>(),
-            "mixes": mixes, "again": views(&again), "recent": views(&self.db.recent(18)?), "start": start["sections"], "learning": {"done": near.keys().filter(|k| sig.get(*k).is_some_and(|s| s.liked.is_some())).count(), "of": sig.values().filter(|s| s.liked.is_some()).count()}, "resting": self.client.resting()}))
-    }
-    /// Three ways to go on from the song that is playing. Every reason is a fact: a kind and, where needed, the song or date behind it.
     /// Reads the names of the library while the window is still opening.
     pub fn warm(&self) -> Result<()> { let near = self.db.near()?; let ids: HashSet<String> = near.into_values().flatten().map(|x| x.0).chain(self.db.signals()?.into_keys()).collect(); taste::warm(self.db.get(&ids.into_iter().collect::<Vec<_>>())?.values()); Ok(()) }
-    fn ways(&self, a: &Value) -> Result<Value> {
-        // Every song leads somewhere else, and the same song leads elsewhere tomorrow.
-        let cur = self.player.current(); let salt = a["salt"].as_u64().unwrap_or(0) ^ (now_ms() / 86_400_000) as u64 ^ cur.iter().flat_map(|c| c.id.bytes()).fold(0u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64)); let mut near = self.db.near()?;
-        if let Some(c) = &cur { if !near.contains_key(&c.id) { if let Ok(r) = self.client.radio(&c.id) { let _ = self.db.set_near(&c.id, &r); near = self.db.near()?; } } }
-        let mut sig = self.db.signals()?; let ids: HashSet<String> = near.values().flatten().map(|x| x.0.clone()).chain(sig.keys().cloned()).collect(); let tracks = self.db.get(&ids.into_iter().collect::<Vec<_>>())?; taste::warm(tracks.values()); self.lean(&mut sig, &tracks, &near); let sig = sig;
-        let mut used: HashSet<String> = cur.iter().map(taste::song_key).collect(); let mut take = |l: Vec<(Track, Value)>, n: usize| -> Vec<Value> { let mut by: HashMap<String, u32> = HashMap::new(); l.into_iter().filter(|(t, _)| taste::is_song(t) && used.insert(taste::song_key(t)) && { let c = by.entry(taste::artist_key(t)).or_default(); *c += 1; *c <= 3 }).take(n).map(|(t, w)| { let mut v = view(&t); v["why"] = w; v }).collect() };
-        let like = cur.as_ref().map(|c| { let r: Vec<Track> = near.get(&c.id).into_iter().flatten().filter_map(|x| tracks.get(&x.0).cloned()).collect(); let who = taste::artist_key(c);
-            // Songs already waiting are the honest answer to what comes next.
-            let ready = self.player.lined_up(); if ready.is_empty() { taste::queue(&r, &near, &sig, &[(c.clone(), 1.0)], 0.1, &HashSet::from([c.id.clone()])) } else { ready }.into_iter().map(|t| { let w = if taste::artist_key(&t) == who { json!({"k": "singer"}) } else if sig.get(&t.id).is_some_and(|s| s.liked.is_some()) { json!({"k": "yours"}) } else { json!({"k": "close"}) }; (t, w) }).collect::<Vec<_>>() }).unwrap_or_default();
-        let like = take(like, 20);
-        let mut old: Vec<(&String, f32)> = sig.iter().filter(|(_, s)| !s.blocked && s.liked.is_some() && now_ms() - s.last > 21 * 86_400_000).map(|(k, s)| (k, taste::worth(s) + shuffle(k, salt) * 1.5)).collect(); old.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-        // Without a past in this program there is nothing "long ago": then these are the ones never heard here.
-        let heard = |k: &String| sig[k].finished > 0.0; let known = old.iter().filter(|x| heard(x.0)).count() >= 8; old.retain(|x| heard(x.0) == known);
-        let old = take(old.into_iter().filter_map(|(k, _)| Some((tracks.get(k)?.clone(), if sig[k].finished > 0.0 { json!({"k": "last", "at": sig[k].last}) } else { json!({"k": "never"}) }))).collect(), 20);
-        let w: HashMap<String, f32> = sig.iter().map(|(k, v)| (k.clone(), taste::worth(v))).collect(); let groups = taste::clusters(&near, &w, &tracks, 6); let none = HashSet::new();
-        let bold = self.player.settings.lock().explore.max(0.4);
-        let mut led: Vec<(String, String)> = self.db.kv("led").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(); let went = blend::record(&led.iter().cloned().collect(), &sig);
-        let new = blend::blend(blend::lists(&near, &sig, &tracks, &groups, &none, bold, salt, 30), &went, 40);
-        let from: HashMap<String, &str> = new.iter().map(|x| (x.0.track.id.clone(), x.1)).collect();
-        let new = take(new.into_iter().filter(|p| !sig.contains_key(&p.0.track.id)).map(|(p, way)| { let b = p.because.as_ref().and_then(|b| tracks.get(b)).map(view); let w = match way { "singer" => json!({"k": "more_by"}), "bold" if b.is_none() => json!({"k": "bold"}), _ => json!({"k": "because", "from": b}) }; (p.track, w) }).collect(), 20);
-        // Which way brought a song is remembered, so its fate can be counted later.
-        let had: HashSet<String> = led.iter().map(|x| x.0.clone()).collect(); let mut add: Vec<(String, String)> = new.iter().filter_map(|v| { let i = v["id"].as_str()?; (!had.contains(i)).then(|| (i.to_string(), from.get(i).copied().unwrap_or("close").to_string())) }).collect();
-        if !add.is_empty() { add.append(&mut led); add.truncate(1500); let _ = self.db.set_kv("led", &serde_json::to_string(&add)?); }
-        Ok(json!({"id": cur.map(|c| c.id), "ways": [{"k": "like", "tracks": like}, {"k": if known { "old" } else { "unheard" }, "tracks": old}, {"k": "new", "tracks": new}]}))
-    }
     /// This year's records by the artists heard and saved most. Asked for once a day, one artist after the other.
     fn releases(&self) -> Result<Value> {
         self.kept("releases2", 86_400_000, || {
@@ -141,7 +87,7 @@ impl App {
         love::of(&self.db, tracks, near, sig, d)
     }
     /// What is known about the own songs, as the answers and the listening show it.
-    fn lean(&self, sig: &mut HashMap<String, euterpe_core::db::Signal>, tracks: &HashMap<String, Track>, near: &taste::Near) { if let Ok(l) = self.loves(tracks, near, sig, &self.duels()) { love::lean(sig, tracks, &l, now_ms(), Default::default()); } }
+    pub fn lean(&self, sig: &mut HashMap<String, euterpe_core::db::Signal>, tracks: &HashMap<String, Track>, near: &taste::Near) { if let Ok(l) = self.loves(tracks, near, sig, &self.duels()) { love::lean(sig, tracks, &l, now_ms(), Default::default()); } }
     /// The songs they probably love most, what speaks for each, and two to choose between.
     fn taste(&self, a: &Value) -> Result<Value> {
         let mut d = self.duels();
@@ -161,7 +107,7 @@ impl App {
         let day = (now_ms() / 86_400_000).to_string(); if self.db.kv("deep").is_some_and(|d| d == day) { return; }
         let go = || -> Result<Vec<String>> { let (near, mut sig) = (self.db.near()?, self.db.signals()?); if sig.values().filter(|s| s.liked.is_some()).count() < 12 { return Ok(vec![]); }
             let tracks = self.db.get(&near.values().flatten().map(|x| x.0.clone()).chain(sig.keys().cloned()).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>())?; self.lean(&mut sig, &tracks, &near); let w: HashMap<String, f32> = sig.iter().map(|(k, v)| (k.clone(), taste::worth(v))).collect(); let groups = taste::clusters(&near, &w, &tracks, 6);
-            Ok(blend::blend(blend::lists(&near, &sig, &tracks, &groups, &HashSet::new(), self.player.settings.lock().explore.max(0.4), 1, 60), &HashMap::new(), 160).into_iter().map(|x| x.0.track.id).filter(|i| !near.contains_key(i)).take(60).collect()) };
+            Ok(euterpe_core::blend::blend(euterpe_core::blend::lists(&near, &sig, &tracks, &groups, &HashSet::new(), self.player.settings.lock().explore.max(0.4), 1, 60), &HashMap::new(), 160).into_iter().map(|x| x.0.track.id).filter(|i| !near.contains_key(i)).take(60).collect()) };
         let Ok(l) = go() else { return }; if l.is_empty() { return; } let mut bad = 0;
         for i in l { if self.importing.load(Relaxed) { return; } while self.player.busy() || self.client.resting().is_some() { std::thread::sleep(std::time::Duration::from_secs(5)); } std::thread::sleep(std::time::Duration::from_millis(1500)); self.client.turn(); match self.client.radio(&i) { Ok(r) if !r.is_empty() => { let _ = self.db.set_near(&i, &r); } Ok(_) => {} Err(_) => { bad += 1; if bad > 3 { return; } } } }
         let _ = self.db.thin_near(400); let _ = self.db.set_kv("deep", &day); (self.emit)("grown", json!({"left": 0}));
@@ -173,7 +119,7 @@ impl App {
         std::thread::Builder::new().name("grow".into()).stack_size(512 << 10).spawn(move || {
             let mut fails = 0;
             loop {
-                let have = me.db.near().unwrap_or_default(); let todo: Vec<Track> = me.db.liked().unwrap_or_default().into_iter().filter(|t| !euterpe_core::files::own(&t.id) && !have.contains_key(&t.id) && !me.tried.lock().contains(&t.id)).collect(); drop(have);
+                let have = me.db.near().unwrap_or_default(); let mut own = me.db.liked().unwrap_or_default(); { let l: HashSet<String> = own.iter().map(|t| t.id.clone()).collect(); let more: Vec<String> = me.player.best().0.into_iter().filter(|i| !l.contains(i)).collect(); own.extend(me.db.get(&more).unwrap_or_default().into_values()); } let todo: Vec<Track> = own.into_iter().filter(|t| !euterpe_core::files::own(&t.id) && !have.contains_key(&t.id) && !me.tried.lock().contains(&t.id)).collect(); drop(have);
                 if todo.is_empty() || fails > 6 { break; }
                 let n = todo.len();
                 for (k, t) in todo.into_iter().enumerate() {
@@ -202,14 +148,16 @@ impl App {
         let p = &self.player; let ok = Ok(Value::Null);
         match name {
             "state" => Ok(p.state()), "pos" => Ok(p.position()), "queue" => Ok(p.queue()),
-            "home" => self.home(&a),
+            // New versions of the program.
+            "renewal" => { let mut v = self.renewal(); v["was"] = json!(self.renewed()); Ok(v) } "renew_look" => self.renew_look(true), "renew_now" => self.renew_now(false),
+            "stations" => self.stations(&a), "along" => self.along(),
             "search" => { let q: String = arg(&a, "q")?; let f = match a["filter"].as_str() { Some("songs") => Some(F_SONGS), Some("videos") => Some(F_VIDEOS), Some("albums") => Some(F_ALBUMS), Some("artists") => Some(F_ARTISTS), Some("playlists") => Some(F_PLAYLISTS), _ => None }; let s = self.client.search(&q, f)?; Ok(json!(s.iter().map(section).collect::<Vec<_>>())) }
             "suggest" => Ok(json!(self.client.suggest(a["q"].as_str().unwrap_or(""))?)),
             "browse" => { let id: String = arg(&a, "id")?; self.kept(&format!("b:{id}"), 3_600_000, || { let p = if id.starts_with("VL") { self.client.playlist(&id, false)? } else { self.client.browse(&id)? }; Ok(json!({"title": p.title, "sub": p.sub, "about": p.about, "cover": p.cover, "sections": p.sections.iter().map(section).collect::<Vec<_>>()})) }) }
             "charts" => self.kept("charts", 6 * 3_600_000, || Ok(json!({"sections": self.client.charts()?.iter().map(section).collect::<Vec<_>>()}))),
-            "releases" => { let mut v = self.releases()?; let no: HashSet<String> = self.db.blocked()?.into_iter().collect(); if let Some(l) = v.as_array_mut() { l.retain(|x| !no.contains(&format!("by:{}", titles::norm(x["by"].as_str().unwrap_or("")).into_iter().collect::<String>()))); } Ok(v) } "ways" => self.ways(&a), "follow" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.follow(t, a["own"].as_bool()); ok }
+            "releases" => { let mut v = self.releases()?; let no: HashSet<String> = self.db.blocked()?.into_iter().collect(); if let Some(l) = v.as_array_mut() { l.retain(|x| !no.contains(&format!("by:{}", titles::norm(x["by"].as_str().unwrap_or("")).into_iter().collect::<String>()))); } Ok(v) } "follow" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.follow(t, a["own"].as_bool()); ok }
             "versions" => self.versions(&arg(&a, "track")?),
-            "play" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.play(t, a["at"].as_u64().unwrap_or(0) as usize, a["shuffle"].as_bool().unwrap_or(false), a["own"].as_bool()); p.measure(); ok }
+            "play" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); p.play(t, a["at"].as_u64().unwrap_or(0) as usize, a["shuffle"].as_bool().unwrap_or(false), a["own"].as_bool(), a["from"].clone()); p.measure(); ok }
             "score" => Ok(p.score(&arg::<String>(&a, "id")?)),
             "swap" => { p.swap(arg(&a, "track")?, arg(&a, "lines").unwrap_or_default()); ok }
             "words" => { let t: Track = arg(&a, "track")?; let l = serde_json::to_value(p.words(&t)?)?; let _ = self.db.set_kv(&format!("k:l:{}", t.id), &serde_json::to_string(&(now_ms(), &l))?); Ok(l) }
@@ -224,7 +172,7 @@ impl App {
                 let mut l: Vec<Vec<Track>> = g.into_values().filter_map(|mut v| { v.sort_by_key(|t| (!liked.contains(&t.id), t.id.clone())); let mut s = HashSet::new(); v.retain(|t| s.insert(taste::artist_key(t))); (v.len() >= 2 && liked.contains(&v[0].id)).then_some(v) }).collect();
                 l.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].id.cmp(&b[0].id))); l.truncate(12); Ok(json!(l.iter().map(|v| views(v)).collect::<Vec<_>>())) }
             "prime" => { let t: Vec<Track> = arg(&a, "tracks")?; p.prime(t); ok }
-            "radio" => { let t: Track = arg(&a, "track")?; p.play(vec![t], 0, false, Some(false)); ok }
+            "radio" => { let t: Track = arg(&a, "track")?; { let name = view(&t)["name"].clone(); p.play(vec![t], 0, false, Some(false), json!({"k": "radio", "name": name})); } ok }
             "enqueue" => { let t: Vec<Track> = arg(&a, "tracks")?; let _ = self.db.put(&t); let keys = p.enqueue(t, a["next"].as_bool().unwrap_or(false), a["after"].as_u64(), 1); p.measure(); Ok(json!(keys)) }
             "remove" => { p.remove(&arg::<Vec<u64>>(&a, "keys").or_else(|_| arg(&a, "key").map(|k| vec![k]))?); ok } "undo" => Ok(json!(p.undo())),
             "own" => { p.set_own(a["id"].as_str().unwrap_or(""), &a["set"])?; ok } "own_of" => Ok(serde_json::to_value(p.own(a["id"].as_str().unwrap_or("")))?),
@@ -252,7 +200,16 @@ impl App {
             "local" => Ok(views(&p.local())),
             // Every song heard to the half since `from`: the songs once, then moment and number.
             "sky" => { let l = self.db.heard_between(arg(&a, "from")?, now_ms() + 60_000)?; let l = &l[l.len().saturating_sub(4000)..]; let (mut at, mut ts) = (HashMap::new(), vec![]); let marks: Vec<(i64, usize)> = l.iter().map(|(w, _, t)| (*w, *at.entry(t.id.clone()).or_insert_with(|| { ts.push(view(t)); ts.len() - 1 }))).collect(); Ok(json!({"songs": ts, "marks": marks})) }
-            "liked" => { let c = self.db.play_counts()?; let bpm = self.db.tempos()?; Ok(json!(self.db.liked()?.iter().map(|t| { let mut v = view(t); v["plays"] = json!(c.get(&t.id).copied().unwrap_or(0)); if let Some(b) = bpm.get(&t.id) { v["bpm"] = json!(b.round()); } v }).collect::<Vec<_>>())) }
+            "liked" => { let c = self.db.play_counts()?; let bpm = self.db.tempos()?; let best = p.best().0; let mut l = self.db.liked()?; let have: HashSet<String> = l.iter().map(|t| t.id.clone()).collect(); let likes = l.len();
+                let mut more: Vec<Track> = self.db.get(&best.iter().filter(|i| !have.contains(*i)).cloned().collect::<Vec<_>>())?.into_values().collect(); more.sort_by(|a, b| a.id.cmp(&b.id)); l.extend(more);
+                Ok(json!(l.iter().enumerate().map(|(i, t)| { let mut v = view(t); v["plays"] = json!(c.get(&t.id).copied().unwrap_or(0)); v["liked"] = json!(i < likes); v["best"] = json!(best.contains(&t.id)); if let Some(b) = bpm.get(&t.id) { v["bpm"] = json!(b.round()); } v }).collect::<Vec<_>>())) }
+            // The list of favourites: which one it is, and which songs are in it.
+            "best" => { let chosen = p.settings.lock().best.clone(); let id = self.db.best_list(&chosen)?; Ok(json!({"id": id, "auto": chosen.is_empty(), "ids": p.best().0})) }
+            "set_best" => { let v = match a["id"].as_i64() { Some(i) => { let n = self.db.list_name(i)?; self.db.set_kv("best", &i.to_string())?; n } None => if a["none"].as_bool() == Some(true) { "-".into() } else { String::new() } }; p.settings.lock().best = v; p.save_settings(); self.grow(); (self.emit)("library", json!({})); ok }
+            // A song joins the favourites or leaves them. The first one makes the list.
+            "favour" => { let t: Track = arg(&a, "track")?; let on = a["on"].as_bool().unwrap_or(true); let chosen = p.settings.lock().best.clone();
+                let id = match self.db.best_list(&chosen)? { Some(i) => i, None if on => { let i = self.db.new_playlist(a["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Favorites"))?; let n = self.db.list_name(i)?; self.db.set_kv("best", &i.to_string())?; p.settings.lock().best = n; p.save_settings(); i } None => return ok };
+                if on { self.db.add_to(id, &[t])?; } else { self.db.remove_from(id, &t.id)?; } self.grow(); (self.emit)("library", json!({})); Ok(json!(id)) }
             "liked_ids" => Ok(json!(self.db.liked_ids()?)),
             "recent" => Ok(views(&self.db.recent(100)?)),
             "taste" => self.taste(&a),
@@ -312,7 +269,7 @@ impl App {
                 use std::io::Write; for n in 1..100 { let f = home.join(if n == 1 { format!("{name}.html") } else { format!("{name} {n}.html") }); if let Ok(mut o) = std::fs::File::options().write(true).create_new(true).open(&f) { o.write_all(html.as_bytes())?; return Ok(json!(f.to_string_lossy())); } } bail!("denied")
             }
             "export" => { let v = self.db.dump()?; let f = self.dir.join(format!("euterpe-{}.json", now_ms() / 1000)); let tmp = f.with_extension("part"); std::fs::write(&tmp, serde_json::to_vec_pretty(&v)?)?; std::fs::rename(&tmp, &f)?; Ok(json!(f.to_string_lossy())) }
-            "folders" => Ok(self.folders()), "add_folder" => self.add_folder(arg(&a, "path")?), "drop_folder" => self.drop_folder(&arg::<std::path::PathBuf>(&a, "path")?), "scan" => { self.scan(); Ok(self.folders()) }
+            "folders" => Ok(self.folders()), "found" => Ok(self.found()), "add_folder" => self.add_folder(arg(&a, "path")?), "drop_folder" => self.drop_folder(&arg::<std::path::PathBuf>(&a, "path")?), "scan" => { self.scan(); Ok(self.folders()) }
             "take_in" => { self.take_in(arg(&a, "paths")?); ok } "open_files" => self.open_files(arg(&a, "paths")?), "show_file" => { self.show_file(a["id"].as_str().unwrap_or(""))?; ok }
             "file_of" => Ok(p.file_of(a["id"].as_str().unwrap_or("")).map_or(Value::Null, |f| json!({"path": f.path, "name": f.path.file_name().map(|n| n.to_string_lossy().into_owned())}))),
             "files" => { let c = self.db.play_counts()?; let bpm = self.db.tempos()?; Ok(json!(self.db.filed()?.iter().map(|(t, r)| { let mut v = view(t); v["plays"] = json!(c.get(&t.id).copied().unwrap_or(0)); if let Some(b) = bpm.get(&t.id) { v["bpm"] = json!(b.round()); } v["root"] = json!(r); v }).collect::<Vec<_>>())) }
@@ -324,4 +281,3 @@ impl App {
         }
     }
 }
-fn shuffle(s: &str, salt: u64) -> f32 { let mut h = salt ^ 0x9e3779b97f4a7c15; for b in s.bytes() { h = (h ^ b as u64).wrapping_mul(0x100000001b3); } (h >> 44) as f32 / (1u64 << 20) as f32 }

@@ -1207,13 +1207,14 @@ dependencies = [
 
 [[package]]
 name = "euterpe"
-version = "0.5.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "euterpe-core",
  "jni 0.21.1",
  "keyring",
+ "minisign-verify",
  "parking_lot",
  "qrcode",
  "rand",
@@ -1235,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "euterpe-core"
-version = "0.5.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

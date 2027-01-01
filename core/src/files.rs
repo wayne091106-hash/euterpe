@@ -62,7 +62,7 @@ fn beside(p: &Path) -> Option<PathBuf> { let d = p.parent()?; let s = stem(p); [
 /// The picture of a file, no larger than asked for.
 pub fn picture(p: &Path, size: u32) -> Option<Vec<u8>> {
     let mut best: Vec<u8> = vec![]; let _ = guarded(|| { let mut o = opened(p)?; revisions(&mut o, &mut |m| for v in m.visuals() { let front = v.usage == Some(symphonia::core::meta::StandardVisualKey::FrontCover); if best.is_empty() || front { best = v.data.to_vec(); } }); Ok(()) });
-    if best.len() <= 64 { if let Some(f) = beside(p).filter(|f| f.metadata().is_ok_and(|m| m.len() < 40 << 20)) { best = std::fs::read(f).ok()?; } }
+    if best.len() <= 64 { if let Some(f) = beside(p).filter(|f| f.metadata().is_ok_and(|m| m.len() < 40 << 20)) { /* A phone lets the program see that a picture is there, not what is in it. */ if let Ok(b) = std::fs::read(f) { best = b; } } }
     let made = || { let t = read(p).ok()?; let seed = if t.album.is_empty() { format!("{}|{}", t.artist, t.title) } else { format!("{}|{}", t.artist, t.album) }; drawn(&seed, size) }; if best.len() <= 64 { return made(); }
     guarded(|| { let mut r = image::ImageReader::new(std::io::Cursor::new(&best)).with_guessed_format()?; let mut l = image::Limits::default(); l.max_image_width = Some(12_000); l.max_image_height = Some(12_000); l.max_alloc = Some(256 << 20); r.limits(l);
         let i = r.decode()?; let i = if i.width().max(i.height()) > size { i.thumbnail(size, size) } else { i }; let mut out = std::io::Cursor::new(vec![]); i.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88))?; Ok(out.into_inner()) }).ok().or_else(made)

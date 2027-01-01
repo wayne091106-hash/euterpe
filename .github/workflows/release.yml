@@ -94,8 +94,8 @@ jobs:
           find t/release/bundle -type f ! -name 'linuxdeploy*' \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
 
   updates:
-    if: vars.UPDATER_PUBKEY != ''
-    needs: installers
+    if: ${{ !cancelled() && needs.installers.result == 'success' && needs.android.result != 'failure' && vars.UPDATER_PUBKEY != '' }}
+    needs: [installers, android]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     env: { GH_TOKEN: '${{ github.token }}' }
@@ -116,6 +116,9 @@ jobs:
       EUTERPE_OFFICIAL: '1'
       EUTERPE_GOOGLE_TV_ID: ${{ vars.EUTERPE_GOOGLE_TV_ID }}
       EUTERPE_GOOGLE_TV_SECRET: ${{ secrets.EUTERPE_GOOGLE_TV_SECRET }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -130,7 +133,12 @@ jobs:
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang" CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++" AR_aarch64_linux_android="$bin/llvm-ar"
-          cd app && ../ui/node_modules/.bin/tauri android build --apk --target aarch64 --ci
+          if [ -n "$UPDATER_PUBKEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            printf '{"plugins":{"updater":{"pubkey":"%s","endpoints":["https://github.com/%s/releases/latest/download/latest.json"]}}}' "$UPDATER_PUBKEY" "$GITHUB_REPOSITORY" > app/updates.json
+          else
+            echo '{}' > app/updates.json
+          fi
+          cd app && ../ui/node_modules/.bin/tauri android build --apk --target aarch64 --ci --config updates.json
       - name: Sign and add to the draft
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -141,4 +149,6 @@ jobs:
           apk="$(find app/gen/android/app/build/outputs/apk -name '*unsigned.apk' | head -1)"; out="Euterpe_${GITHUB_REF_NAME#v}_arm64.apk"; tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/zipalign" -P 16 -f 4 "$apk" "$out"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.jks" --ks-key-alias "$ALIAS" --ks-pass env:KS_PASS "$out"
-          rm "$RUNNER_TEMP/key.jks"; gh release upload "$GITHUB_REF_NAME" "$out" --clobber
+          rm "$RUNNER_TEMP/key.jks"
+          if [ -n "$UPDATER_PUBKEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then ui/node_modules/.bin/tauri signer sign "$out" > /dev/null; fi
+          gh release upload "$GITHUB_REF_NAME" "$out"* --clobber

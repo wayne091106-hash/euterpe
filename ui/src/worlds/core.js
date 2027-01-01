@@ -41,7 +41,7 @@ export function glass(cv, build, wake, most = 2.6e6) {
   const look = () => { poll = 0; if (g.dead || gl.isContextLost()) return; if (par && !list.every(o => gl.getProgramParameter(o.p, par.COMPLETION_STATUS_KHR))) { poll = setTimeout(look, 8); return } try { list.forEach(o => o.end()); done?.(g) } catch (e) { console.error(e); return } g.ready = g.fresh = true; g.born ||= performance.now(); wake() }
   let done; const start = () => { list = []; g.ready = false; par = gl.getExtension('KHR_parallel_shader_compile'); gl.bindVertexArray(gl.createVertexArray()); gl.disable(gl.DITHER); done = build(g); poll = setTimeout(look, 0) }
   const lost = e => { e.preventDefault(); g.ready = false }; cv.addEventListener('webglcontextlost', lost); cv.addEventListener('webglcontextrestored', start); start()
-  g.destroy = () => { g.dead = true; g.ready = false; clearTimeout(poll); cv.removeEventListener('webglcontextlost', lost); cv.removeEventListener('webglcontextrestored', start); gl.getExtension('WEBGL_lose_context')?.loseContext() }
+  g.destroy = () => { g.dead = true; g.ready = false; clearTimeout(poll); cv.removeEventListener('webglcontextlost', lost); cv.removeEventListener('webglcontextrestored', start); setTimeout(() => gl.getExtension('WEBGL_lose_context')?.loseContext(), 700) } // giving the card's memory back can take a moment: not while something moves
   return g
 }
 /** OKLab to linear light, written into `out` at `i`. */

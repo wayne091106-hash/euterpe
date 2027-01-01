@@ -62,7 +62,10 @@ fn a_dropped_line_is_waited_for() {
 }
 #[test]
 fn a_refusal_is_taken_as_one() {
-    for c in [403, 410, 429] { let s = Server::new(0, move |n, _| if n == 0 { Do::Serve } else { Do::Say(c) }); let b = s.get(""); assert!(until(3.0, || b.lost())); assert_eq!(b.loss(), Some(Loss::Refused)); std::thread::sleep(Duration::from_millis(700)); assert_eq!(s.asked(), 2); }
+    // An address that itself answers 401/403/410 may simply have run out; a fresh one is asked for first.
+    for c in [401, 403, 410] { let s = Server::new(0, move |n, _| if n == 0 { Do::Serve } else { Do::Say(c) }); let b = s.get(""); assert!(until(3.0, || b.lost())); assert_eq!(b.loss(), Some(Loss::Expired), "{c}"); std::thread::sleep(Duration::from_millis(700)); assert_eq!(s.asked(), 2, "{c}"); }
+    // A rate limit, or anything else the service answers, stays a refusal.
+    for c in [429, 404] { let s = Server::new(0, move |n, _| if n == 0 { Do::Serve } else { Do::Say(c) }); let b = s.get(""); assert!(until(3.0, || b.lost())); assert_eq!(b.loss(), Some(Loss::Refused), "{c}"); std::thread::sleep(Duration::from_millis(700)); assert_eq!(s.asked(), 2, "{c}"); }
     let s = Server::new(0, |_, _| Do::Say(403)); let b = s.get("?expire=1000&x=1"); assert!(until(3.0, || b.lost())); assert_eq!(b.loss(), Some(Loss::Expired)); assert_eq!(s.asked(), 1);
 }
 #[test]

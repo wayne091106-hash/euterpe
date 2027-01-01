@@ -6,8 +6,8 @@ const cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x))
 // the edge at height y (scene units from the middle of the picture) for progress X, in scene units
 const edge=(L,X)=>L.e0+(L.e1-L.e0)*X
 SC.roof={poster:.46,
-plot(w,h,{r=1,long=false}={}){const sq=r<1.4;let L
-  if(w<760||h>w*1.15){const k=cl(w/400,.85,1.8),pad=Math.max(16,w*.045),sw=Math.min((w-pad*2)*(sq?.80:1),(h-430*k)*(sq?1:16/9),620),sh=sw/r;L={tall:true,k:k*.82,x:(w-sw)/2,y:Math.max(66,h*(long?.082:.115)),w:sw,h:sh};L.line={left:pad+'px',right:pad+'px',top:L.y+sh+34*k+'px',textAlign:'center',fontSize:20*k+'px'};L.title={left:pad+'px',right:pad+'px',bottom:146*k+'px',fontSize:(long?18:28)*k+'px'}}
+plot(w,h,{r=1,long=false,top=0,low=0}={}){const sq=r<1.4;let L
+  if(w<760||h>w*1.15){const k=cl(w/400,.85,1.8),pad=Math.max(16,w*.045),sw=Math.min((w-pad*2)*(sq?.80:1),(h-430*k-top-low)*(sq?1:16/9),620),sh=sw/r;L={tall:true,k:k*.82,x:(w-sw)/2,y:Math.max(top+64,h*(long?.082:.115)),w:sw,h:sh};L.line={left:pad+'px',right:pad+'px',top:L.y+sh+34*k+'px',textAlign:'center',fontSize:20*k+'px'};L.title={left:pad+'px',right:pad+'px',bottom:146*k+'px',fontSize:(long?18:28)*k+'px'}}
   else{const k=cl(Math.min(w/1376,h/820),.62,2.2),sh=Math.min((sq?356:300)*k,h*.46),sw=sh*r,x=w*.385-sw/2,y=h*.43-sh/2;L={tall:false,k,x,y,w:sw,h:sh};const lw=Math.min(w*.30,x+sw/2-24);L.line={left:x+sw/2-lw+'px',width:2*lw+'px',top:y+sh+36*k+'px',textAlign:'center',fontSize:26*k+'px'};L.title={left:48*k+'px',bottom:64*k+'px',width:w*.5-190*k+'px',fontSize:(long?20:38)*k+'px'}}
   L.w0=w;L.mx=L.x+L.w/2;L.my=L.y+L.h/2;L.e0=-L.mx/L.k+(L.tall?20:46);L.e1=(w-L.mx)/L.k-(L.tall?-60:20);L.ty=L.tall?(L.h/2+122*L.k/.82)/L.k:-(L.my-56-52*L.k)/L.k;return L},
 /** The time stands in the shade, just behind the edge, on its own line of the roof. */

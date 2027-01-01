@@ -1,8 +1,8 @@
 <script>
   // The picture of the song. It stays until the next one is ready, so a change of song is never a black hole.
-  import { untrack } from 'svelte'; import { art, shapeOf, learn, wide } from '../lib/store.svelte.js'; import { grow } from '../lib/frame.js'
+  import { untrack } from 'svelte'; import { art, shapeOf, learn, wide } from '../lib/store.svelte.js'; import { grow, frame } from '../lib/frame.js'
   let { track, square = false, wash = false } = $props(); let n = 0
-  const one = x => ({ id: x.id, cover: x.cover, src: art(x.cover, 1200), low: art(x.cover, wash ? 60 : 240), sq: square && wash }), fit = (x, e) => { learn(x.cover, e); const a = e.naturalWidth / e.naturalHeight, k = grow(a, shapeOf(x), wide(x) ? 16 / 9 : 1); e.style.scale = k > 1.001 ? k : '' }
+  const one = x => ({ id: x.id, cover: x.cover, src: art(x.cover, 1200), low: art(x.cover, wash ? 60 : 240), sq: square && wash }), fit = (x, e) => { learn(x.cover, e); const a = e.naturalWidth / e.naturalHeight, k = grow(a, shapeOf(x), wide(x) ? 16 / 9 : 1, frame(e, shapeOf(x))); e.style.scale = k > 1.001 ? k : '' }
   let l = $state.raw([untrack(() => one(track))])
   $effect(() => { const x = one(track), k = ++n; if (untrack(() => l.at(-1)?.id === x.id)) return; const im = new Image(); im.crossOrigin = 'anonymous'; im.src = x.src; const put = () => { if (k !== n) return; l = [...l.slice(-1), x]; setTimeout(() => { if (k === n) l = l.slice(-1) }, 460) }; im.decode().then(put, put) })
 </script>

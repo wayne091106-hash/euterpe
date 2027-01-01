@@ -1,7 +1,7 @@
 //! Android: the system's media controls and the service that keeps the music alive in the background.
 //! The other half is `Playback.kt`.
 use crate::{cover, App};
-use jni::{objects::{GlobalRef, JClass, JString, JValue}, sys::jlong, JNIEnv, JavaVM};
+use jni::{objects::{GlobalRef, JClass, JString, JValue}, sys::{jboolean, jlong}, JNIEnv, JavaVM};
 use serde_json::{json, Value};
 use std::{sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Receiver, Arc, OnceLock}, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
@@ -28,6 +28,7 @@ pub extern "system" fn Java_app_euterpe_player_Native_act(mut env: JNIEnv, _: JC
             "like" => if let Some(t) = p.current() { let on = !a.db.is_liked(&t.id).unwrap_or(false); let _ = a.call("like", json!({"track": t, "on": on})); },
             "away" => { p.parted(); p.persist(); a.share_part(false); }
             "back" => { (a.emit)("state", p.state()); a.share_ring(); }
+            "sounds" => a.sounds_allowed(at == 1),
             _ => {}
         }
     });
@@ -37,6 +38,34 @@ pub extern "system" fn Java_app_euterpe_player_Native_act(mut env: JNIEnv, _: JC
 pub extern "system" fn Java_app_euterpe_player_Native_chosen(mut env: JNIEnv, _: JClass, who: JString, error: JString) {
     let (Ok(who), Ok(error)) = (env.get_string(&who).map(String::from), env.get_string(&error).map(String::from)) else { return }; let Some(h) = APP.get().cloned() else { return };
     std::thread::spawn(move || if let Some(a) = h.try_state::<Arc<App>>().map(|a| a.inner().clone()) { a.share_chosen(&who, &error); });
+}
+
+/// The window was swiped away. Only the player here can go on without one, and only if the person wants that.
+#[no_mangle]
+pub extern "system" fn Java_app_euterpe_player_Native_stays(_: JNIEnv, _: JClass) -> jboolean {
+    APP.get().and_then(|h| h.try_state::<Arc<App>>().map(|a| { let p = &a.player; let on = p.settings.lock().tray; on && p.is_playing() && !p.framed_now() })).unwrap_or(false) as jboolean
+}
+#[no_mangle]
+pub extern "system" fn Java_app_euterpe_player_Native_handed(mut env: JNIEnv, _: JClass, path: JString) {
+    let Ok(path) = env.get_string(&path).map(String::from) else { return };
+    // The file may be what started the app: the library is still being opened then.
+    std::thread::spawn(move || for _ in 0..80 { if let Some(a) = APP.get().and_then(|h| h.try_state::<Arc<App>>().map(|a| a.inner().clone())) { return a.take_in(vec![path.into()]); } std::thread::sleep(Duration::from_millis(150)); });
+}
+#[no_mangle]
+pub extern "system" fn Java_app_euterpe_player_Native_renewed(mut env: JNIEnv, _: JClass, error: JString) {
+    let Ok(error) = env.get_string(&error).map(String::from) else { return }; if let Some(a) = APP.get().and_then(|h| h.try_state::<Arc<App>>().map(|a| a.inner().clone())) { std::thread::spawn(move || crate::renew::answered(&a, &error)); }
+}
+/// The folders the system knows music in, or that it may not say.
+pub fn sounds() -> Value {
+    let go = || -> Option<String> { let (vm, class) = JAVA.get()?; let mut env = vm.attach_current_thread().ok()?; let class: &JClass = class.as_obj().into();
+        let r = env.with_local_frame(4, |env| -> jni::errors::Result<String> { let o = env.call_static_method(class, "sounds", "()Ljava/lang/String;", &[])?.l()?; let s = env.get_string(&JString::from(o))?.into(); Ok(s) }); if r.is_err() { let _ = env.exception_clear(); } r.ok() };
+    go().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+/// Hand a package of this app to the system.
+pub fn install(path: &str) -> Option<()> {
+    let (vm, class) = JAVA.get()?; let mut env = vm.attach_current_thread().ok()?;
+    let r = env.with_local_frame(4, |env| -> jni::errors::Result<()> { let a = env.new_string(path)?; let class: &JClass = class.as_obj().into(); env.call_static_method(class, "install", "(Ljava/lang/String;)V", &[JValue::Object(&a)])?; Ok(()) });
+    if r.is_err() { let _ = env.exception_clear(); } r.ok()
 }
 
 /// Whether Google's services work on this phone.

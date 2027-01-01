@@ -5,8 +5,8 @@ use euterpe_core::files;
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::{atomic::Ordering::Relaxed, Arc}};
 
-/// Folders and opened files are a matter of the desktop; a phone does not hand out plain paths.
-pub const ABLE: bool = cfg!(desktop);
+/// Folders and opened files need plain paths. Android gives them for sound files once the person allows it, iOS does not.
+pub const ABLE: bool = cfg!(any(desktop, target_os = "android"));
 fn text(p: &Path) -> String { p.to_string_lossy().into_owned() }
 fn below(p: &Path, root: &Path) -> bool { let n = |p: &Path| PathBuf::from(if cfg!(any(windows, target_os = "macos")) { text(p).to_lowercase() } else { text(p) }); n(p).starts_with(n(root)) }
 /// What stands behind the program's name when it is started: paths, relative ones to `cwd`, or file addresses.
@@ -29,8 +29,27 @@ impl App {
     pub fn drop_folder(self: &Arc<Self>, p: &Path) -> Result<Value> {
         let mut l = self.roots(); l.retain(|r| r != p); self.keep_roots(&l)?; self.db.drop_root(p)?; self.player.replaced(); let v = self.folders(); (self.emit)("folders", v.clone()); Ok(v)
     }
+    /// On a phone: where the system knows music to lie, and which of these folders are taken in. Nobody has to look for a path there.
+    #[cfg(target_os = "android")]
+    pub fn found(&self) -> Value {
+        let v = crate::phone::sounds(); let roots = self.roots(); let mut l: Vec<(PathBuf, u64)> = v["list"].as_array().into_iter().flatten().filter_map(|x| Some((PathBuf::from(x["path"].as_str()?), x["n"].as_u64()?))).collect(); l.sort();
+        // A folder inside another one belongs to it.
+        let mut top: Vec<(PathBuf, u64)> = vec![]; for (p, n) in l { match top.iter_mut().find(|t| below(&p, &t.0)) { Some(t) => t.1 += n, None => top.push((p, n)) } } top.sort_by(|a, b| b.1.cmp(&a.1));
+        json!({"allowed": v["allowed"] == true, "list": top.into_iter().map(|(p, n)| json!({"path": text(&p), "name": p.file_name().map(|n| n.to_string_lossy()), "n": n, "on": roots.iter().any(|r| below(&p, r))})).collect::<Vec<_>>()})
+    }
+    #[cfg(not(target_os = "android"))]
+    pub fn found(&self) -> Value { json!({"allowed": true, "list": []}) }
+    /// The person has answered the system's question. The first time everything it knows is taken in.
+    #[cfg(target_os = "android")]
+    pub fn sounds_allowed(self: &Arc<Self>, yes: bool) {
+        if yes && self.roots().is_empty() { let l: Vec<PathBuf> = self.found()["list"].as_array().into_iter().flatten().filter_map(|x| x["path"].as_str().map(PathBuf::from)).collect(); for p in l { let _ = self.add_folder(p); } }
+        let mut v = self.found(); v["asked"] = json!(true); (self.emit)("found", v); (self.emit)("folders", self.folders());
+    }
     /// Read the folders again, in the background. Asked for while it is going on, it goes round once more.
     pub fn scan(self: &Arc<Self>) {
+        // Without the permission every folder looks empty, and the songs in it would be forgotten.
+        #[cfg(target_os = "android")]
+        if self.roots().is_empty() || crate::phone::sounds()["allowed"] != true { return; }
         self.rescan.store(true, Relaxed); if self.scanning.swap(true, Relaxed) { return; } let me = self.clone();
         std::thread::spawn(move || {
             while me.rescan.swap(false, Relaxed) { for r in me.roots() {
@@ -47,7 +66,7 @@ impl App {
         // The first ones start at once; reading the names of a large folder takes a moment.
         let (first, rest) = files.split_at(files.len().min(24)); let mut t = self.db.take_files(first)?; let mut rest = rest.to_vec(); while t.is_empty() && !rest.is_empty() { let n = rest.len().min(24); t = self.db.take_files(&rest.drain(..n).collect::<Vec<_>>())?; }
         let Some(lead) = t.first().cloned() else { bail!("no_sound") }; let shown = if l.len() == 1 && l[0].is_dir() { Some(l[0].clone()) } else { None };
-        self.player.replaced(); self.player.play(t.clone(), 0, false, Some(false)); let n = files.len();
+        self.player.replaced(); self.player.play(t.clone(), 0, false, Some(false), json!({"k": "files", "name": l[0].parent().filter(|_| !l[0].is_dir()).unwrap_or(&l[0]).file_name().map(|n| n.to_string_lossy())})); let n = files.len();
         let alone = n == 1 && l.len() == 1; let me = self.clone(); std::thread::spawn(move || {
             let more = if alone { files::neighbours(&l[0]) } else { rest }; if more.is_empty() { return; } let Ok(more) = me.db.take_files(&more) else { return }; me.player.replaced();
             // Something else may have been chosen meanwhile.

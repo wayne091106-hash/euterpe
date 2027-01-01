@@ -1,6 +1,6 @@
 """Writes the two public pages in public/. Run again after changing the words below."""
 import math, random, pathlib
-HERE = pathlib.Path(__file__).parent / 'public'; CONTACT = 'contact@omnicore-lab.dev'; DAY = '2026-12-26'
+HERE = pathlib.Path(__file__).parent / 'public'; CONTACT = 'contact@omnicore-lab.dev'; DAY = '2026-12-27'
 random.seed(7)
 def arcs():
     out = []
@@ -57,14 +57,14 @@ page('privacy.html', 'Euterpe 隱私權政策', 'Euterpe 會存哪些資料、�
   ('Google 雲端硬碟', '<p>只有你開啟同步並同意之後，Euterpe 才會使用 Google 雲端硬碟。它只要求 <code>drive.appdata</code> 這一項權限，也就是讀寫自己的隱藏資料夾，看不到你的其他檔案。</p><p>那個資料夾裡有：收藏、歌單、播放紀錄、待聽的歌、不想再聽到的歌和歌手、你在兩首歌之間的選擇、自己改過的歌詞和起訖點、幾項口味設定、目前的播放清單和聽到的位置，以及裝置名稱。</p><p>這些資料只用來讓你的裝置保持一致。Euterpe 的開發者拿不到，也不會賣給或分享給任何人，不會用於廣告或訓練 AI 模型。</p>'),
   ('刪除同步的資料', f'<p>到「設定 → 帳號與資料」選「停止，並刪除雲端的資料」，隱藏資料夾裡的檔案就會刪掉，裝置上的資料會留著。</p><p>你也可以在 <a href="https://myaccount.google.com/connections">Google 帳戶的第三方連結</a>裡收回權限。</p>'),
   ('YouTube Music 帳號', '<p>要不要登入由你決定。登入在 Google 自己的頁面進行，Euterpe 看不到你的密碼。登入後會讀取你喜歡的歌和歌單，也可以在設定裡選擇把愛心傳回 YouTube Music。登入狀態只存在你的裝置，登出就會刪除。</p>'),
-  ('會連到哪些服務', '<ul><li>YouTube 和 YouTube Music：搜尋、播放和封面。</li><li>LRCLIB：查歌詞時會送出歌名和歌手。</li><li>Shazam：使用聽歌辨識時，會送出由聲音算出的特徵，錄音本身不會送出。</li></ul><p>這些服務會依各自的隱私權政策處理收到的資料。</p>'),
+  ('會連到哪些服務', '<ul><li>YouTube 和 YouTube Music：搜尋、播放和封面。</li><li>LRCLIB：查歌詞時會送出歌名和歌手。</li><li>Shazam：使用聽歌辨識時，會送出由聲音算出的特徵，錄音本身不會送出。</li><li>GitHub：檢查有沒有新版本時，會讀取一個公開檔案。可以在設定裡關掉。</li></ul><p>這些服務會依各自的隱私權政策處理收到的資料。</p>'),
   ('Google API 使用聲明', f'<p>Euterpe 使用和轉移從 Google API 取得的資訊時，遵守 <a href="{policy}">Google API 服務使用者資料政策</a>，包括其中的「限制使用」規定。</p>'),
   ('聯絡', f'<p>有問題請寫信到 {mail}。政策有變動時，會更新這一頁和上面的日期。</p>')],
  [('On your device', '<p>Listening history, saved songs, playlists, settings and a short log of errors are stored on your device. Euterpe has no servers of its own, no advertising and no analytics.</p>'),
   ('Google Drive', '<p>Euterpe uses Google Drive only after you turn on syncing and agree. It asks for one permission, <code>drive.appdata</code>, which lets it read and write its own hidden folder. It cannot see your other files.</p><p>That folder holds your saved songs, playlists, listening history, songs put aside for later, songs and singers you ruled out, your choices between two songs, lyrics and start and end marks you edited, a few taste settings, the current queue and position, and the names of your devices.</p><p>The data is used only to keep your devices the same. The developer cannot access it. It is not sold or shared with anyone, and it is not used for advertising or for training AI models.</p>'),
   ('Deleting synced data', '<p>In Settings, under the account section, choose to stop and delete the data in the cloud. The files in the hidden folder are deleted and your devices keep theirs. You can also withdraw the permission under <a href="https://myaccount.google.com/connections">third-party connections</a> of your Google Account.</p>'),
   ('YouTube Music account', '<p>Signing in is optional and happens on Google&#39;s own page. Euterpe never sees your password. Once signed in, it reads your liked songs and playlists, and a setting lets it send your likes back to YouTube Music. The session is kept on your device only and is deleted when you sign out.</p>'),
-  ('Services it contacts', '<ul><li>YouTube and YouTube Music, for search, playback and covers.</li><li>LRCLIB, which receives the song name and artist when lyrics are looked up.</li><li>Shazam, which receives a fingerprint computed from the sound when you use the recogniser. The recording itself is not sent.</li></ul><p>These services handle what they receive under their own privacy policies.</p>'),
+  ('Services it contacts', '<ul><li>YouTube and YouTube Music, for search, playback and covers.</li><li>LRCLIB, which receives the song name and artist when lyrics are looked up.</li><li>Shazam, which receives a fingerprint computed from the sound when you use the recogniser. The recording itself is not sent.</li><li>GitHub, where the app reads one public file to see whether there is a new version. A setting turns this off.</li></ul><p>These services handle what they receive under their own privacy policies.</p>'),
   ('Google API disclosure', f'<p>Euterpe&#39;s use and transfer of information received from Google APIs adheres to the <a href="{policy}">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>'),
   ('Contact', f'<p>Write to {mail}. Changes to this policy appear on this page with a new date.</p>')],
  '<p><a href="./">Euterpe</a></p>')

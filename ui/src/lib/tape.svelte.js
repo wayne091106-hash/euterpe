@@ -15,6 +15,6 @@ export function read(html) {
 }
 const bare = x => { const { voice, note2, ...r } = $state.snapshot(x); return r }
 /** The voice speaks before its song: the song waits until it is done. */
-export async function start(l, i = 0) { stop(); run = { l, said: -1, au: null }; const v = l[i]; if (v.voice) { const au = run.au = new Audio(v.voice); run.said = i; await api('pause').catch(() => {}); au.onended = au.onerror = () => { if (run?.au === au) play(l.map(bare), i) }; au.play().catch(au.onerror) } else { run.said = i; play(l.map(bare), i) } }
+export async function start(l, i = 0) { stop(); run = { l, said: -1, au: null }; const v = l[i]; if (v.voice) { const au = run.au = new Audio(v.voice); run.said = i; await api('pause').catch(() => {}); au.onended = au.onerror = () => { if (run?.au === au) play(l.map(bare), i, false, null, { k: 'made' }) }; au.play().catch(au.onerror) } else { run.said = i; play(l.map(bare), i, false, null, { k: 'made' }) } }
 export const stop = () => { run?.au?.pause(); run = null }
 export function step() { if (!run || !s.now.track) return; const i = run.l.findIndex(x => x.id === s.now.track.id); if (i < 0) { if (!run.au || run.au.ended) run = null; return } if (i === run.said) return; run.said = i; const v = run.l[i].voice; if (!v) return; api('pause'); const au = run.au = new Audio(v), on = () => { if (run?.au === au) api('resume') }; au.onended = au.onerror = on; au.play().catch(on) }

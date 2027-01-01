@@ -65,7 +65,9 @@ impl Buffer {
                     torn = 0; if got == end - at { tries = 0; mute = 0; continue; }
                     if got > 0 { tries = 0; mute = 0; } else { mute += 1; }
                 }
-                Err(ureq::Error::Status(c, _)) if c < 500 && c != 408 => return Err(if expired(url) { Loss::Expired } else { Loss::Refused }),
+        // A refusal from the address itself (401/403/410) is taken as an address that ran out, so the caller asks for a
+        // fresh one first. Only a rate limit or an answer that keeps saying no is a refusal of the service.
+        Err(ureq::Error::Status(c, _)) if c < 500 && c != 408 => return Err(if expired(url) || matches!(c, 401 | 403 | 410) { Loss::Expired } else { Loss::Refused }),
                 Err(ureq::Error::Transport(t)) => { self.away.store(true, Relaxed); mute = 0; if t.kind() == ureq::ErrorKind::Io { torn += 1; } }
                 _ => mute += 1,
             }

@@ -99,7 +99,7 @@ SC.ecl={poster:.32,plot(w,h,o){const{r=1,long=false}=typeof o==='object'?o:{r:o}
  const L={x,y,w:sw,h:sh,k,yF,sc,tall,W:w,H:h,y1:yF+(tall?64:58)*k,titlePx:Math.round((long?24:tall?34:38)*k),ink:'#fbf8f2'};
  // words stand on the wall where the crown is closed and nothing but shade falls
  if(tall){L.title={left:'24px',right:'24px',top:'54px'};L.line={left:'24px',right:'24px',top:54+(long?122:84)*k+'px'};L.quiet=[0,0,w,y-24*k]}
- else{L.title={right:44*k+'px',top:62*k+'px',textAlign:'right',maxWidth:w*.36+'px'};L.line={right:44*k+'px',top:(long?172:160)*k+'px',textAlign:'right',maxWidth:w*.36+'px'};L.quiet=[w*(long?.60:.735),30*k,w,240*k]}
+ else{L.title={right:44*k+'px',top:62*k+'px',textAlign:'right',maxWidth:w*.36+'px'};L.line={right:44*k+'px',top:(long?172:160)*k+'px',textAlign:'right',maxWidth:w*.36+'px'};L.out=x+sw+sc+26*k;L.quiet=[w*(long?.60:.735),30*k,w,240*k]}
  return L},
 tag:(L,X)=>({x:L.W*(.055+.89*X)+(X>.82?-1:1)*(L.tall?56:58)*L.k,y:L.y1-2*L.k,left:X>.82}),at:(L,px)=>Math.max(0,Math.min(1,(px/L.W-.055)/.89)),
 uni(gl,u,L){gl.uniform1f(u('yF'),L.yF);gl.uniform1f(u('y1'),L.y1);gl.uniform4f(u('quiet'),...L.quiet);gl.uniform1f(u('sc'),L.sc);gl.uniform1f(u('k'),L.k);gl.uniform1f(u('tall'),L.tall?1:0)},

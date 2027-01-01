@@ -4,13 +4,13 @@ const SC = {};
 (()=>{
 const cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),front=(L,X)=>(-L.asp-30+(2*L.asp+60)*X)
 SC.rain={most:1.9e6,beat:[2.2,.3],poster:.5,
-plot(w,h,{r=1,long=false}={}){const sq=r<1.4;let L
-  if(w<760||h>w*1.15){const k=cl(w/400,.85,1.8),pad=Math.max(16,w*.045),sw=Math.min(w-pad*2-16,(h-440*k)*(sq?1:16/9),620),sh=sw/r,y=Math.max(long?70:92,h*(long?.075:sq?.125:.20));L={tall:true,k:k*.86,x:(w-sw)/2,y,w:sw,h:sh};L.hz=y+sh+34*k;L.line={left:pad+'px',right:pad+'px',top:L.hz+100*k+'px',textAlign:'center',fontSize:20*k+'px'};L.title={left:pad+'px',right:pad+'px',bottom:146*k+'px',fontSize:(long?18:28)*k+'px'}}
+plot(w,h,{r=1,long=false,top=0,low=0}={}){const sq=r<1.4;let L
+  if(w<760||h>w*1.15){const k=cl(w/400,.85,1.8),pad=Math.max(16,w*.045),sw=Math.min(w-pad*2-16,(h-505*k-top-low)*(sq?1:16/9),620),sh=sw/r,y=Math.max(top+84,h*(long?.075:sq?.125:.20));L={tall:true,k:k*.86,x:(w-sw)/2,y,w:sw,h:sh};L.hz=y+sh+34*k;L.line={left:pad+'px',right:pad+'px',top:L.hz+100*k+'px',textAlign:'center',fontSize:20*k+'px'};L.title={left:pad+'px',right:pad+'px',bottom:146*k+'px',fontSize:(long?18:28)*k+'px'}}
   else{const k=cl(Math.min(w/1376,h/820),.62,2.2),sh=Math.min((sq?344:282)*k,h*.44),sw=sh*r,x=w*(sq?.62:.60)-sw/2,y=h*.655-sh;L={tall:false,k,x,y,w:sw,h:sh,hz:h*.70};const lw=Math.min(w*.26,w-x-sw/2-24);L.line={left:x+sw/2-lw+'px',width:2*lw+'px',top:L.hz+97*k+'px',textAlign:'center',fontSize:25*k+'px'};L.title={left:48*k+'px',bottom:64*k+'px',width:w*.5-190*k+'px',fontSize:(long?20:38)*k+'px'}}
   L.asp=w/2/L.k;L.mid=w/2;return L},
 tag(L,X){const x=L.mid+front(L,X)*L.k,left=x>L.mid*2-70*L.k;return{x:left?Math.min(x-12*L.k,L.mid*2-16):Math.max(x+12*L.k,16),y:L.hz+70*L.k,left}},
 at(L,x){return cl(((x-L.mid)/L.k+L.asp+30)/(2*L.asp+60))},
-ink(){return false},
+ink(L,X,x,y,light){return !!light&&y>L.hz+6*L.k&&y<L.hz+88*L.k}, // the dry field in daylight
 uni(gl,u,L,X){gl.uniform1f(u('k'),L.k);gl.uniform1f(u('hz'),L.hz);gl.uniform1f(u('fr'),front(L,X));gl.uniform1f(u('tall'),L.tall?1:0)}
 }
 const LIB=`uniform float k,hz,fr,tall,V;

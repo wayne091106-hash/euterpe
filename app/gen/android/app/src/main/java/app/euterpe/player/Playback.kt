@@ -40,6 +40,17 @@ object Native {
   /** What came of the windows opened by `choose`: an account, or why there is none. */
   @JvmStatic external fun chosen(who: String, error: String)
 
+  /** Whether the music goes on without a window. */
+  @JvmStatic external fun stays(): Boolean
+
+  /** A sound file handed over by another app. */
+  @JvmStatic external fun handed(path: String)
+
+  /** Why a new version did not go in, or nothing when it did. */
+  @JvmStatic external fun renewed(error: String)
+
+  @JvmStatic fun sounds() = Files.folders()
+  @JvmStatic fun install(path: String) = Renew.install(path)
   @JvmStatic fun google() = Google.works()
   @JvmStatic fun choose() = Google.choose()
   @JvmStatic fun token(who: String, old: String) = Google.token(who, old)
@@ -231,8 +242,8 @@ class PlaybackService : Service() {
 
   fun leave() { stopForeground(STOP_FOREGROUND_REMOVE); getSystemService(NotificationManager::class.java).cancel(Playback.NOTE); if (Playback.service === this) Playback.service = null; stopSelf() }
 
-  /** Swiped out of the recent apps: that means stop. */
-  override fun onTaskRemoved(rootIntent: Intent?) { Playback.pause(); leave() }
+  /** Swiped out of the recent apps: the music goes on, unless the person wants it to end with the window. */
+  override fun onTaskRemoved(rootIntent: Intent?) { if (!Native.stays()) { Playback.pause(); leave() } }
 
   override fun onDestroy() { if (Playback.service === this) Playback.service = null; super.onDestroy() }
 }

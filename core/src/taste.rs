@@ -29,6 +29,13 @@ pub fn worth(s: &Signal) -> f32 {
     let like = if s.liked.is_some() { s.weight.max(0.3) } else { 0.0 };
     like + (s.finished + 1.0).ln() * 0.9 - s.skipped * 0.45
 }
+/// Songs in the list of favourites count as kept, whether or not they were liked.
+pub fn keep(sig: &mut HashMap<String, Signal>, best: &HashSet<String>, now: i64) { for id in best { let s = sig.entry(id.clone()).or_default(); if s.liked.is_none() { s.liked = Some(now - 90 * 86_400_000); s.weight = 1.0; } } }
+/// How much the favourites weigh against songs that were only liked. `how`: 0 all alike, 1 the favourites more, 2 the favourites alone.
+pub fn tier(sig: &mut HashMap<String, Signal>, best: &HashSet<String>, how: u8) {
+    if best.is_empty() || how == 0 { return; }
+    for (id, s) in sig.iter_mut().filter(|x| !x.1.blocked) { let w = worth(s); if w > 0.0 { s.worth = Some(w * if best.contains(id) { 1.25 } else if how == 1 { 0.45 } else { 0.0 }); } }
+}
 /// Names are read from titles with many patterns, and the same few thousand titles come up again and again.
 struct Names { song: String, by: String, talk: bool }
 static NAMES: std::sync::LazyLock<parking_lot::RwLock<HashMap<u64, std::sync::Arc<Names>>>> = std::sync::LazyLock::new(Default::default);
@@ -240,6 +247,13 @@ pub fn gaps(own: &[bool], from: usize, at: usize, every: usize, ahead: usize, ha
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn favourites_weigh_more() {
+        let mut sig: HashMap<String, Signal> = ["a", "b"].iter().map(|k| (k.to_string(), Signal { liked: Some(1), weight: 1.0, ..Default::default() })).collect(); let best = HashSet::from(["a".to_string(), "c".to_string()]);
+        keep(&mut sig, &best, 100 * 86_400_000); assert!(sig["c"].liked.is_some()); let plain = worth(&sig["b"]);
+        let mut one = sig.clone(); tier(&mut one, &best, 1); assert!(worth(&one["a"]) > worth(&one["b"]) && worth(&one["b"]) > 0.0 && worth(&one["c"]) == worth(&one["a"]));
+        let mut two = sig.clone(); tier(&mut two, &best, 2); assert_eq!(worth(&two["b"]), 0.0); tier(&mut sig, &best, 0); assert_eq!(worth(&sig["b"]), plain);
+    }
     #[test]
     fn woven_songs_keep_their_distance() {
         let l = vec![true; 20]; assert_eq!(gaps(&l, 0, 0, 4, 12, 0), vec![4, 8, 12]); assert_eq!(gaps(&l, 0, 0, 0, 12, 0), Vec::<usize>::new());

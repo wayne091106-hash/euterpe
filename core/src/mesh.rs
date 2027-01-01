@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap, HashMap, HashSet}, sync::atomic::Ordering::Rel
 /// `l:` a like, `b:` a block, `m:` a small note (own lyrics, own marks, names of blocked singers), `p:` a playlist, `c:` its cover, `e:` a song in it, `a:` a song put aside, `d:` an answer to "which of the two", `s:` a setting.
 type Marks = BTreeMap<String, (i64, Option<String>)>;
 /// The settings that describe a taste rather than a device, with the values they start from.
-const TASTE: [(&str, fn() -> Value); 3] = [("explore", || json!(0.3)), ("autoplay", || json!(true)), ("weave", || json!(6))];
+const TASTE: [(&str, fn() -> Value); 5] = [("explore", || json!(0.3)), ("autoplay", || json!(true)), ("weave", || json!(6)), ("best", || json!("")), ("heed", || json!(1))];
 /// The form of the documents. A device that does not know a newer one leaves it alone.
 pub const FORM: u64 = 1;
 const DAY: i64 = 86_400_000;
@@ -30,7 +30,7 @@ fn read<T: serde::de::DeserializeOwned>(c: &Connection, k: &str) -> Result<Optio
 fn write(c: &Connection, k: &str, v: &str) -> Result<()> { c.execute("INSERT INTO kv VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [k, v])?; Ok(()) }
 
 /// Everything the library holds now, with the time a thing carries by itself.
-fn present(c: &Connection, me: &str) -> Result<BTreeMap<String, (i64, String)>> {
+fn named(c: &Connection, me: &str) -> Result<()> {
     // A list has one name everywhere. One that came from the account is named after it, so that two devices signed in to the same account mean the same list.
     let remote: HashMap<String, i64> = read(c, "remote")?.unwrap_or_default(); let by: HashMap<i64, &String> = remote.iter().map(|(a, i)| (*i, a)).collect();
     let new: Vec<(i64, i64)> = { let mut s = c.prepare_cached("SELECT id,at FROM playlists WHERE id NOT IN (SELECT list FROM uids)")?; let v = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?; v };
@@ -38,7 +38,10 @@ fn present(c: &Connection, me: &str) -> Result<BTreeMap<String, (i64, String)>> 
         let own = || sha1::Sha1::digest(format!("{me} {id} {at}")).iter().take(10).map(|b| format!("{b:02x}")).collect::<String>();
         let uid = by.get(&id).map(|a| format!("r.{a}")).filter(|u| c.query_row("SELECT 1 FROM uids WHERE uid=?1", [u], |_| Ok(())).optional().is_ok_and(|x| x.is_none())).unwrap_or_else(own);
         c.execute("INSERT OR IGNORE INTO uids VALUES(?1,?2)", params![id, uid])?; }
-    let mut m = BTreeMap::new();
+    Ok(())
+}
+fn present(c: &Connection, me: &str) -> Result<BTreeMap<String, (i64, String)>> {
+    named(c, me)?; let mut m = BTreeMap::new();
     let mut each = |q: &str, f: &mut dyn FnMut(&rusqlite::Row) -> rusqlite::Result<(String, i64, String)>| -> Result<()> { let mut s = c.prepare_cached(q)?; let mut r = s.query([])?; while let Some(x) = r.next()? { let (k, at, v) = f(x)?; m.insert(k, (at, v)); } Ok(()) };
     each("SELECT id,at,weight FROM likes", &mut |r| { let at: i64 = r.get(1)?; Ok((format!("l:{}", r.get::<_, String>(0)?), at, json!([at, num(r.get(2)?)]).to_string())) })?;
     each("SELECT id,at FROM blocks", &mut |r| { let at: i64 = r.get(1)?; Ok((format!("b:{}", r.get::<_, String>(0)?), at, at.to_string())) })?;
@@ -77,7 +80,7 @@ fn fits(k: &str, v: &str) -> bool {
         "p" => pair().is_some_and(|x| x.1.is_string()), "c" => v.starts_with("data:image/") && v.len() <= 400_000,
         "e" => id.rsplit_once(':').is_some_and(|(u, t)| !u.is_empty() && plain(t)) && v.parse::<i64>().is_ok(),
         "a" => plain(id) && v == "1", "d" => serde_json::from_str::<crate::love::Duel>(v).is_ok(),
-        "s" => match id { "explore" => v.parse::<f64>().is_ok_and(|x| (0.0..=1.0).contains(&x)), "autoplay" => v == "true" || v == "false", "weave" => v.parse::<u8>().is_ok_and(|x| x <= 50), _ => false },
+        "s" => match id { "explore" => v.parse::<f64>().is_ok_and(|x| (0.0..=1.0).contains(&x)), "autoplay" => v == "true" || v == "false", "weave" => v.parse::<u8>().is_ok_and(|x| x <= 50), "heed" => v.parse::<u8>().is_ok_and(|x| x <= 2), "best" => serde_json::from_str::<String>(v).is_ok_and(|x| x.len() <= 100), _ => false },
         _ => false,
     }
 }
@@ -87,7 +90,21 @@ fn fits(k: &str, v: &str) -> bool {
 pub struct Bundle { pub name: &'static str, /// The same for two devices that know the same.
     pub hash: String, pub body: Value }
 
+/// What people call the list of the songs they love most.
+const BEST: [&str; 14] = ["喜歡", "喜欢", "最愛", "最爱", "我的最愛", "我的最爱", "favorites", "favourites", "favorite songs", "favourite songs", "my favorites", "my favourites", "お気に入り", "好きな曲"];
 impl Db {
+    /// The name a playlist has on every device.
+    pub fn list_name(&self, id: i64) -> Result<String> { let me = self.device()?; let c = self.c.lock(); named(&c, &me)?; Ok(c.query_row("SELECT uid FROM uids WHERE list=?1", [id], |r| r.get(0))?) }
+    /// The playlist that holds the songs loved most: the chosen one, or one that is called so. `-` stands for none.
+    pub fn best_list(&self, chosen: &str) -> Result<Option<i64>> {
+        if chosen == "-" { return Ok(None); } let all = self.playlists()?;
+        if !chosen.is_empty() {
+            let by = { let c = self.c.lock(); c.query_row("SELECT list FROM uids WHERE uid=?1", [chosen], |r| r.get::<_, i64>(0)).optional()? };
+            // Two devices that find they hold the same list agree on one name for it, so the number is kept as well.
+            if let Some(i) = by.or_else(|| self.kv("best").and_then(|s| s.parse().ok())).filter(|i| all.iter().any(|p| p.id == *i)) { return Ok(Some(i)); }
+        }
+        Ok(all.iter().filter(|p| p.count > 0 && BEST.contains(&p.name.trim().to_lowercase().as_str())).max_by_key(|p| p.count).map(|p| p.id))
+    }
     /// A number of this device's own, made once.
     pub fn device(&self) -> Result<String> {
         if let Some(d) = self.kv("device").filter(|d| d.len() == 16 && plain(d)) { return Ok(d); }

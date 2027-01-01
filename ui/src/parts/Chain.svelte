@@ -7,7 +7,7 @@
   async function turn(a) { busy = true; say = ''; try { return await api('chain', { used: used(), last: top?.track.name ?? '', hard, ...a }) } catch (e) { say = explain(e); return null } finally { busy = false } }
   const add = (r, me) => { links = [...links, { ...r, me }]; const x = $state.snapshot(r.track); put(x); down() }
   // The game's songs go in front of what was waiting, so the queue is still there afterwards.
-  let last = null; const put = async x => { const first = links.length === 1; if (first && !s.now.track) { await play([x]); last = null; return } const k = await api('enqueue', { tracks: [x], next: true, ...(first || last === null ? {} : { after: last }) }); last = k[0]; if (first) api('jump', { key: last }) }
+  let last = null; const put = async x => { const first = links.length === 1; if (first && !s.now.track) { await play([x], 0, false, false, { k: 'made' }); last = null; return } const k = await api('enqueue', { tracks: [x], next: true, ...(first || last === null ? {} : { after: last }) }); last = k[0]; if (first) api('jump', { key: last }) }
   async function start() { links = []; over = ''; const r = await turn({}); if (r?.track) add(r, false); else if (r) say = t('ch_empty') }
   async function mine(e) { e?.preventDefault(); if (busy || !q.trim()) return; const r = await turn({ say: q }); if (!r) return; if (r.no) { say = r.no === 'none' ? t('ch_none') : r.no === 'used' ? t('ch_used') : t('ch_wrong', r.track.name, top.ch); return } q = ''; add(r, true); if (r.left === 0) return end(); setTimeout(theirs, 550) }
   async function theirs() { const r = await turn({}); if (!r) return; if (r.no) { over = t('ch_win'); return save() } add(r, false); if (r.left === 0) end() }

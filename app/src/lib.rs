@@ -4,9 +4,11 @@ mod api;
 mod clip;
 mod disk;
 mod hear;
+mod home;
 #[cfg(target_os = "android")]
 mod phone;
 mod player;
+mod renew;
 mod share;
 mod side;
 use euterpe_core::{db::Db, dsp::{Analyzer, BANDS, FFT}, innertube::Client, now_ms};
@@ -96,7 +98,7 @@ async fn words(h: AppHandle, on: Option<bool>, lock: Option<bool>) -> Result<boo
 fn host(url: &str) -> Option<String> { let u = tauri::Url::parse(url).ok()?; if u.scheme() != "https" || !u.username().is_empty() || u.port().is_some() { return None; } u.host_str().map(String::from) }
 #[tauri::command]
 async fn open(url: String) -> Result<(), String> {
-    if !host(&url).is_some_and(|h| ["music.youtube.com", "www.youtube.com", "takeout.google.com", "lrclib.net", "www.google.com"].contains(&h.as_str())) { return Err("url".into()); } show(&url)
+    if !host(&url).is_some_and(|h| ["music.youtube.com", "www.youtube.com", "takeout.google.com", "lrclib.net", "www.google.com", "github.com"].contains(&h.as_str())) { return Err("url".into()); } show(&url)
 }
 /// Hand an address to the person's own browser.
 fn show(url: &str) -> Result<(), String> {
@@ -309,15 +311,12 @@ pub fn run() {
             desk::tray(&h, &lang)?;
             if let Some(c) = desk::media(&h) { let c = Arc::new(Mutex::new(Holder(c))); let h = h.clone(); std::thread::spawn(move || { let last = Arc::new(Mutex::new(String::new())); for s in rx { let (c, last) = (c.clone(), last.clone()); let a = h.state::<Arc<App>>().inner().clone(); let _ = h.run_on_main_thread(move || desk::show(&mut c.lock().0, &a, &s, &mut last.lock())); } }); }
         }
+        app.renew_start(&h); #[cfg(desktop)] let still = app.stays_still(); #[cfg(not(desktop))] let still = false;
         // Right after a crash the web view's folder is still held by the old process for a moment.
-        for n in 0.. { match window(&h) { Ok(()) => break, Err(e) if n < 14 => { euterpe_core::log(&format!("window: {e}")); std::thread::sleep(Duration::from_millis(500)); } Err(e) => return Err(e.into()) } }
+        if !still { for n in 0.. { match window(&h) { Ok(()) => break, Err(e) if n < 14 => { euterpe_core::log(&format!("window: {e}")); std::thread::sleep(Duration::from_millis(500)); } Err(e) => return Err(e.into()) } } }
         #[cfg(desktop)]
-        { let mut l = disk::named(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()), &std::env::current_dir().unwrap_or_default()); if l.is_empty() { l = WAITING.lock().pop().unwrap_or_default(); } hand(&h, l); app.scan(); }
-        #[cfg(desktop)]
-        if updates { let h = h.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(20)); let h2 = h.clone(); tauri::async_runtime::block_on(async move { use tauri_plugin_updater::UpdaterExt; if let Ok(u) = h2.updater() { if let Ok(Some(up)) = u.check().await { let v = up.version.clone(); if let Ok(b) = up.download(|_, _| {}, || {}).await {
-            // Installing ends the program on Windows: wait until nothing plays and nobody is looking, and keep the place first.
-            let p = h2.state::<Arc<App>>().player.clone(); let mut calm = 0; while calm < 4 { std::thread::sleep(Duration::from_secs(30)); let seen = h2.get_webview_window("main").is_some_and(|w| !w.is_minimized().unwrap_or(false)); calm = if seen || p.is_playing() { 0 } else { calm + 1 }; }
-            p.persist(); if up.install(b).is_ok() { let _ = h2.emit("updated", v); } } } } }); std::thread::sleep(Duration::from_secs(12 * 3600)); }); }
+        { let mut l = disk::named(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()), &std::env::current_dir().unwrap_or_default()); if l.is_empty() { l = WAITING.lock().pop().unwrap_or_default(); } hand(&h, l); }
+        if disk::ABLE { app.scan(); }
         #[cfg(target_os = "windows")]
         { let _ = std::thread::Builder::new().name("sweep".into()).stack_size(64 << 10).spawn(|| loop { std::thread::sleep(Duration::from_secs(60)); sweep(); }); }
         #[cfg(windows)]

@@ -2,7 +2,7 @@
 import datetime, json, pathlib, sys, urllib.parse
 
 folder, repo, tag = sys.argv[1:4]
-KINDS = {"-setup.exe": "windows-x86_64", ".app.tar.gz": "darwin-aarch64", ".AppImage": "linux-x86_64"}
+KINDS = {"-setup.exe": "windows-x86_64", ".app.tar.gz": "darwin-aarch64", ".AppImage": "linux-x86_64", ".apk": "android-aarch64"}
 platforms = {}
 for sig in sorted(pathlib.Path(folder).glob("*.sig")):
     name = sig.name[:-4]

@@ -2,11 +2,12 @@
   let kept = null // The charts change once a day; one answer serves every empty page.
 </script>
 <script>
+  import { alone } from '../lib/from.js'
   // What an empty page offers: ways to bring songs in, and songs that play with one click.
   import { s, t, go, invoke, api, play, attempt, mobile, cloud } from '../lib/store.svelte.js'; import Pic from './Pic.svelte'; import Icon from './Icon.svelte'
   let { title, note = '', starts = true } = $props(); let fresh = $state(kept ?? [])
   if (!kept) api('charts').then(c => { const l = c.sections.flatMap(x => x.items); fresh = kept = [...l.filter(i => i.kind === 'track'), ...l.filter(i => i.kind !== 'track')].slice(0, 9) }).catch(() => {})
-  const start = async x => { if (x.kind === 'track') return play([x]); const r = await attempt(api('browse', { id: x.id })), l = (r?.sections ?? []).flatMap(z => z.items).filter(i => i.kind === 'track'); if (l.length) play(l) }
+  const start = async x => { if (x.kind === 'track') return alone(x); const r = await attempt(api('browse', { id: x.id })), l = (r?.sections ?? []).flatMap(z => z.items).filter(i => i.kind === 'track'); if (l.length) play(l, 0, false, null, { k: 'open', id: x.id, kind: x.kind, name: x.title }) }
   const ways = $derived([...(s.cloud?.ready && !s.cloud.on ? [['cl_import', 'both', () => { go('settings', { k: 'st_account' }); if (!s.cloud.ask) cloud('on') }]] : []), ...[['st_in', 'versions', () => attempt(invoke('login', { title: t('st_in') }))], ['im_file_t', 'save', () => go('import')], ['im_link_t', 'plus', () => go('import')], ...(s.disk?.able ? [['files', 'folder', () => go('files')]] : [])].slice(mobile ? 1 : 0)])
 </script>
 <div class="none" class:top={!starts}><div><h1>{title}</h1>{#if note}<p class="dim">{note}</p>{/if}{#if starts}<div class="rs">{#each ways as [w, ic, f]}<button class="ro" onclick={f}><Icon n={ic} /><b>{t(w)}</b></button>{/each}</div>{/if}</div>

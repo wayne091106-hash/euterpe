@@ -1,8 +1,13 @@
 # Release and automatic updates
 
-The app looks for updates by itself: 20 seconds after it starts it asks for `latest.json`, downloads a newer version in the
-background and installs it once nothing has played and no window has been open for two minutes. A copy that was built
-without a public key never asks.
+The app looks for updates by itself, 12 seconds after it starts and every six hours: it asks for `latest.json`.
+
+- **Computers** download a newer version in the background. It goes in when the person presses the line about it, or by itself
+  once nothing has played and no window has been open for two minutes.
+- **Android** says that there is one. The press downloads it, checks its signature and hands it to the system, which asks the
+  person once more. The system accepts it only with the same signing certificate as the copy that is there.
+
+The setting *Update automatically* turns the looking off. A copy that was built without a public key never asks.
 
 ## Once
 
@@ -67,7 +72,14 @@ The repository has to be public, or `latest.json` has to be served from another 
 
 1. Raise `version` in `app/tauri.conf.json`, `app/Cargo.toml` and `core/Cargo.toml`.
 2. Tag the commit `v<version>` and push the tag. The workflow tests, builds, signs, writes `latest.json` and leaves a draft release.
-3. Read the draft and publish it. Installed copies find it within twelve hours.
+3. Read the draft and publish it. Installed copies find it within six hours.
+
+Without the keys in the repository the same can be done on one computer: build with a `--config` file that holds `createUpdaterArtifacts`,
+the public key and the address, as `.github/workflows/release.yml` writes it, sign the Android package with `tauri signer sign`, write
+`latest.json` with `.github/latest.py`, and add all of it to the release. The private key then never leaves that computer.
+
+To try an update without publishing one, build two versions whose address is a file server on the same computer.
+`dangerousInsecureTransportProtocol` allows `http` for it; an Android emulator reaches the computer at `10.0.2.2`.
 
 On Windows `tauri build -- --config profile.release.package.euterpe.codegen-units=16` compiles the shell on all cores: 3 minutes in place of 8, 0.4 % larger.
 Not for Android: with a setting for one package Cargo leaves the symbol table in, 4 MB of it.

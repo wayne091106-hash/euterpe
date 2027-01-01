@@ -1,6 +1,6 @@
 <script>
   // The one place where hints are drawn. A small control without visible words shows its name, a shortened text shows itself in full.
-  import { t } from '../lib/store.svelte.js'
+  import { t } from '../lib/store.svelte.js'; import { seen as fade } from '../lib/pop.js'
   const KEYS = { play: 'Space', pause: 'Space', next: 'Ctrl →', prev: 'Ctrl ←', like: 'Ctrl L', unlike: 'Ctrl L', find: '/', close: 'Esc', volume: 'Ctrl ↑ ↓' }, WAIT = 480
   let tip = $state(null), el = $state(), at = $state([0, 0]), cur = null, timer, seen = 0
   const words = e => [...e.childNodes].some(n => n.nodeType === 3 ? n.data.trim() : n.nodeType === 1 && !n.closest('svg,[aria-hidden=true],.sr') && n.textContent.trim())
@@ -17,5 +17,5 @@
 </script>
 <svelte:window onpointerover={over} onpointerdowncapture={hide} onkeydowncapture={hide} onscrollcapture={hide} onblur={hide} />
 <svelte:document onpointerleave={hide} />
-{#if tip}<div class="tip glass" bind:this={el} aria-hidden="true" style:transform="translate({at[0]}px,{at[1]}px)"><span>{tip.text}</span>{#if tip.key}<kbd>{tip.key}</kbd>{/if}</div>{/if}
-<style>.tip{position:fixed;left:0;top:0;z-index:120;max-width:340px;display:flex;gap:10px;align-items:center;padding:7px 14px;border-radius:12px;color:var(--ink);font:500 13px/1.45 var(--sans);pointer-events:none;overflow-wrap:anywhere;animation:in .2s ease-out}@keyframes in{from{opacity:0}}kbd{font:500 12px var(--sans);color:var(--ink2);white-space:nowrap}</style>
+{#if tip}<div class="tip glass" bind:this={el} aria-hidden="true" transition:fade={{ ms: 140 }} style:transform="translate({at[0]}px,{at[1]}px)"><span>{tip.text}</span>{#if tip.key}<kbd>{tip.key}</kbd>{/if}</div>{/if}
+<style>.tip{position:fixed;left:0;top:0;z-index:120;max-width:340px;display:flex;gap:10px;align-items:center;padding:7px 14px;border-radius:12px;color:var(--ink);font:500 13px/1.45 var(--sans);pointer-events:none;overflow-wrap:anywhere}kbd{font:500 12px var(--sans);color:var(--ink2);white-space:nowrap}</style>

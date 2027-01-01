@@ -23,7 +23,7 @@ const plot=(w,h,o)=>{const{r=1,long=false}=typeof o==='object'?o:{r:o},tall=h>w*
  L.titlePx=Math.round((long?24:tall?34:38)*k);L.ink=l=>l>.5?'#1b2733':'#eef1f6';return L};
 const inkOf=()=>0;
 SC.sail={ink:(L,X,x,y,l)=>l>.5,poster:.62,plot(w,h,o){const L=plot(w,h,o),f=L.ink;L.inkAt=f;L.ink=f(inkOf());return L},
-drop:30,dim:true,tag(L,X){const y=L.hz+(innerH(L)-L.hz)*(.012+(L.reach-.012)*X),u=(y-L.hz)/((innerH(L)-L.hz)*L.reach);return{x:L.xv+(L.xn-L.xv)*u-(8+18*u)*L.k,y:y-2,left:true}},
+drop:30,dim:true,tag(L,X){const y=L.hz+(innerH(L)-L.hz)*(.012+(L.reach-.012)*X),u=(y-L.hz)/((innerH(L)-L.hz)*L.reach);return{x:L.xv+(L.xn-L.xv)*u-(8+18*u)*L.k,y:L.tall?y+12*L.k:y-2,left:!L.tall}},
 at(L,px,py){const A=[L.xv,L.hz],B=[L.xn,L.hz+(innerH(L)-L.hz)*L.reach],dx=B[0]-A[0],dy=B[1]-A[1];const u=((px-A[0])*dx+(py-A[1])*dy)/(dx*dx+dy*dy);return Math.max(0,Math.min(1,(u*L.reach-.012)/(L.reach-.012)))},
 uni(gl,u,L){for(const n of['hz','wl','k','lift'])gl.uniform1f(u(n),L[n]);gl.uniform1f(u('tall'),L.tall?1:0);gl.uniform1f(u('V'),0);gl.uniform2f(u('hull'),...L.hull);gl.uniform4f(u('row'),...L.row)},
 bake:COMMON+`

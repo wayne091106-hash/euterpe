@@ -1,15 +1,43 @@
 //! Catalogue client. Everything here works without an account; cookies, when the
 //! person has signed in, are attached to library requests only, never to audio.
 use crate::model::*;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::{collections::HashMap, time::{Duration, Instant}};
 
 const MUSIC: &str = "https://music.youtube.com";
+const PLAYER: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VISION_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+const VR_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+const IOS_UA: &str = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)";
+const VR_OLD_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip";
+/// Between two requests for an audio address: a person skipping quickly should not look like a crowd.
+const PLAYER_GAP: Duration = Duration::from_millis(550);
+/// An address is kept until shortly before it expires, and never longer than six hours.
+const URL_KEEP_BACK_MS: i64 = 10 * 60_000;
+
+/// Clients that hand out audio without a PO token or a signature to solve, in the order they are tried.
+/// The old Android VR last: on 2027-01-01 it answered a bot check to most songs, but it costs nothing until everything above fails.
+struct Player { name: &'static str, version: &'static str, num: &'static str, ua: &'static str,
+    make: &'static str, model: &'static str, os: &'static str, os_version: &'static str, sdk: Option<u32> }
+const PLAYERS: [Player; 5] = [
+    Player { name: "VISIONOS", version: "1.02", num: "101", ua: VISION_UA, make: "Apple", model: "RealityDevice17,1", os: "visionOS", os_version: "26.5.23O471", sdk: None },
+    Player { name: "IOS_PRODUCER", version: "0.147.945", num: "92", ua: PRODUCER_UA, make: "Apple", model: "iPhone16,2", os: "iPhone", os_version: "18.3.2.22D82", sdk: None },
+    Player { name: "ANDROID_VR", version: "1.65.10", num: "28", ua: VR_UA, make: "Oculus", model: "Quest 3", os: "Android", os_version: "12L", sdk: Some(32) },
+    Player { name: "IOS", version: "20.10.4", num: "5", ua: IOS_UA, make: "Apple", model: "iPhone16,2", os: "iPhone", os_version: "18.2.1.22D72", sdk: None },
+    Player { name: "ANDROID_VR", version: "1.61.48", num: "28", ua: VR_OLD_UA, make: "Oculus", model: "Quest 3", os: "Android", os_version: "12", sdk: Some(32) },
+];
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Why { Offline, Refused, BotCheck, NeedsToken, Unplayable }
+impl Why {
+    fn tag(self) -> &'static str { match self { Why::Offline => "offline", Why::Refused => "refused", Why::BotCheck => "bot check", Why::NeedsToken => "needs token", Why::Unplayable => "unplayable" } }
+    /// How long this client is left alone after such an answer. A plain "no such song" does not rest it.
+    fn rest(self) -> Option<Duration> { match self { Why::NeedsToken => Some(Duration::from_secs(8 * 3600)), Why::BotCheck => Some(Duration::from_secs(10 * 60)), Why::Refused => Some(Duration::from_secs(2 * 60)), Why::Offline | Why::Unplayable => None } }
+}
 
 pub const F_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
 pub const F_VIDEOS: &str = "EgWKAQIQAWoKEAkQChAFEAMQBA==";
@@ -17,6 +45,7 @@ pub const F_ALBUMS: &str = "EgWKAQIYAWoKEAkQChAFEAMQBA==";
 pub const F_ARTISTS: &str = "EgWKAQIgAWoKEAkQChAFEAMQBA==";
 pub const F_PLAYLISTS: &str = "EgWKAQIoAWoKEAkQChAFEAMQBA==";
 
+#[derive(Clone, Debug)]
 pub struct Audio {
     pub url: String,
     pub len: u64,
@@ -32,6 +61,14 @@ pub struct Client {
     visitor: RwLock<Option<(String, Instant)>>,
     cookie: RwLock<Option<String>>,
     pace: Mutex<Pace>,
+    /// Issued audio addresses, until ten minutes before their own end: `(audio, good until, which client)`.
+    urls: RwLock<HashMap<String, (Audio, Instant, usize)>>,
+    /// Clients left alone for a while after a refusal, a bot check, or an answer that can no longer be played directly.
+    health: Mutex<HashMap<usize, Instant>>,
+    /// On a fresh try after an address stopped working, which client to ask first.
+    prefer: Mutex<HashMap<String, usize>>,
+    /// A little space between requests for audio addresses.
+    next_player: Mutex<Instant>,
 }
 /// Keeps bulk work gentle and backs off when the service asks for a pause. Each kind of request rests by itself: a limit on searching does not stop the music.
 struct Pace { next: Instant, rests: HashMap<String, (Instant, u32)>, /// Between two requests somebody is waiting for.
@@ -57,6 +94,10 @@ impl Client {
             visitor: RwLock::new(None),
             cookie: RwLock::new(None),
             pace: Mutex::new(Pace { next: Instant::now(), rests: HashMap::new(), brisk: BRISK }),
+            urls: RwLock::new(HashMap::new()),
+            health: Mutex::new(HashMap::new()),
+            prefer: Mutex::new(HashMap::new()),
+            next_player: Mutex::new(Instant::now()),
         }
     }
     pub fn language(&self) -> String { self.locale.read().0.clone() }
@@ -225,36 +266,133 @@ impl Client {
         *self.visitor.write() = Some((v.clone(), Instant::now()));
         Some(v)
     }
-    /// Resolve a directly playable AAC stream, anonymously. A refusal is final: `refused` for all songs, `unplayable` for this one.
+    /// Resolve a directly playable AAC stream, anonymously. Clients that need no PO token are tried in turn; `refused`
+    /// only after all of them decline: `refused` for all songs, `unplayable` for this one, `offline` without a connection.
+    /// A working address is kept until shortly before its own end; a client that answered badly is left alone for a while.
     pub fn audio(&self, id: &str) -> Result<Audio> { if crate::files::own(id) { bail!("local"); }
+        if let Some((a, until, _)) = self.urls.read().get(id) { if *until > Instant::now() { return Ok(a.clone()); } }
+        if (0..PLAYERS.len()).all(|i| self.cooling(i)) { crate::log("direct audio: every client is resting"); bail!("refused"); }
         let visitor = self.visitor().unwrap_or_default();
-        let v: Value = self.agent.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .set("User-Agent", VISION_UA).set("X-Goog-Visitor-Id", &visitor)
-            .set("X-YouTube-Client-Name", "101").set("X-YouTube-Client-Version", "1.02")
-            .send_json(json!({"videoId": id, "contentCheckOk": true, "racyCheckOk": true, "context": {"client": {
-                "clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                "userAgent": VISION_UA, "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en", "visitorData": visitor}}}))
-            .map_err(|e| match e { ureq::Error::Status(401 | 403 | 429, _) => anyhow!("refused"), ureq::Error::Status(..) => anyhow!("unplayable"), _ => anyhow!("offline") })?
-            .into_json()?;
-        match v["playabilityStatus"]["status"].as_str() {
-            Some("OK") => {}
-            _ => bail!("unplayable"),
+        let start = self.preferred(id);
+        let (mut refused, mut unplayable) = (false, false);
+        for k in 0..PLAYERS.len() {
+            let i = (start + k) % PLAYERS.len();
+            let c = &PLAYERS[i];
+            if self.cooling(i) { continue; }
+            match self.player(id, &visitor, c) {
+                Ok(a) => {
+                    self.health.lock().remove(&i);
+                    self.prefer.lock().remove(id);
+                    self.keep_address(id, &a, i);
+                    return Ok(a);
+                }
+                Err(Why::Offline) => bail!("offline"),
+                Err(w) => {
+                    if let Some(d) = w.rest() { self.health.lock().insert(i, Instant::now() + d); }
+                    match w { Why::Refused | Why::BotCheck | Why::NeedsToken => refused = true, Why::Unplayable => unplayable = true, Why::Offline => {} }
+                    crate::log(&format!("direct audio: {} {} answered no ({})", c.name, c.version, w.tag()));
+                }
+            }
         }
-        let f = v["streamingData"]["adaptiveFormats"].as_array().context("unplayable")?.iter()
-            .filter(|f| f["url"].is_string() && f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4")))
-            .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)).context("unplayable")?;
-        let num = |k: &str| f[k].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        // Without a length there is no telling when the file is complete.
-        if num("contentLength") == 0 { bail!("unplayable"); }
-        Ok(Audio {
-            url: f["url"].as_str().unwrap_or_default().into(),
-            len: num("contentLength"),
-            dur_ms: num("approxDurationMs"),
-            mime: f["mimeType"].as_str().unwrap_or_default().into(),
-            bitrate: f["bitrate"].as_u64().unwrap_or(0) as u32,
-            loudness_db: f["loudnessDb"].as_f64().or_else(|| v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64()).unwrap_or(0.0) as f32,
-        })
+        if refused { bail!("refused"); }
+        if unplayable { bail!("unplayable"); }
+        bail!("offline");
     }
+    /// An address a song was using stopped working: forget it, and ask the client after the one that gave it next time.
+    pub fn invalidate(&self, id: &str) {
+        if let Some((_, _, i)) = self.urls.write().remove(id) { self.prefer.lock().insert(id.into(), (i + 1) % PLAYERS.len()); }
+    }
+    /// Which client to ask first: after a fresh rejection, the next one; after an address simply ran out, the next one as well.
+    fn preferred(&self, id: &str) -> usize {
+        if let Some(i) = self.prefer.lock().remove(id) { return i % PLAYERS.len(); }
+        self.urls.write().remove(id).map_or(0, |(_, _, i)| (i + 1) % PLAYERS.len())
+    }
+    /// A client that answered badly is left alone for a while, so the next song is not sent to it again.
+    fn cooling(&self, i: usize) -> bool {
+        let mut h = self.health.lock();
+        match h.get(&i) {
+            Some(t) if *t > Instant::now() => true,
+            Some(_) => { h.remove(&i); false }
+            None => false,
+        }
+    }
+    fn keep_address(&self, id: &str, a: &Audio, by: usize) {
+        let mut urls = self.urls.write(); let now = Instant::now();
+        urls.retain(|_, (_, t, _)| *t > now);
+        if urls.len() >= 64 { urls.clear(); }
+        urls.insert(id.into(), (a.clone(), address_end(&a.url), by));
+    }
+    /// Between two requests for an address: a person skipping quickly should not look like a crowd.
+    fn player_turn(&self) {
+        let at = { let mut n = self.next_player.lock(); let now = Instant::now(); let at = (*n).max(now); *n = at + PLAYER_GAP; at };
+        let wait = at.saturating_duration_since(Instant::now());
+        if !wait.is_zero() { std::thread::sleep(wait); }
+    }
+    fn player(&self, id: &str, visitor: &str, c: &Player) -> std::result::Result<Audio, Why> {
+        self.player_turn();
+        let mut ctx = json!({
+            "clientName": c.name, "clientVersion": c.version, "userAgent": c.ua,
+            "deviceMake": c.make, "deviceModel": c.model, "osName": c.os, "osVersion": c.os_version,
+            "hl": "en", "gl": "US", "visitorData": visitor,
+        });
+        if let Some(sdk) = c.sdk { ctx["androidSdkVersion"] = json!(sdk); }
+        let v: Value = self.agent.post(PLAYER)
+            .set("User-Agent", c.ua).set("X-Goog-Visitor-Id", visitor)
+            .set("X-YouTube-Client-Name", c.num).set("X-YouTube-Client-Version", c.version)
+            .send_json(json!({"videoId": id, "contentCheckOk": true, "racyCheckOk": true, "context": {"client": ctx}}))
+            .map_err(|e| match e { ureq::Error::Status(code, _) => why_status(code), _ => Why::Offline })?
+            .into_json().map_err(|_| Why::Unplayable)?;
+        parse_player(&v)
+    }
+}
+
+/// How the player's HTTP answer is taken: a refusal, a client that is no longer welcome, or the service being out of reach.
+fn why_status(code: u16) -> Why {
+    match code {
+        401 | 403 | 429 => Why::Refused,
+        400..=499 => Why::NeedsToken,
+        _ => Why::Offline,
+    }
+}
+
+/// Read the player's answer. A client that comes back without an address, or asks for the page to be reloaded, is no
+/// longer usable anonymously; a bot check is only a pause; a song that is not there stays a plain `Unplayable`.
+fn parse_player(v: &Value) -> std::result::Result<Audio, Why> {
+    let ps = &v["playabilityStatus"];
+    let status = ps["status"].as_str().unwrap_or("");
+    if status != "OK" {
+        let reason = ps["reason"].as_str().unwrap_or("").to_lowercase();
+        return Err(match status {
+            "LOGIN_REQUIRED" if reason.contains("bot") || reason.contains("sign in") => Why::BotCheck,
+            "UNPLAYABLE" if reason.contains("page needs to be reloaded") => Why::NeedsToken,
+            _ => Why::Unplayable,
+        });
+    }
+    let audio: Vec<&Value> = v["streamingData"]["adaptiveFormats"].as_array().into_iter().flatten()
+        .filter(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4"))).collect();
+    if audio.is_empty() { return Err(Why::Unplayable); }
+    let f = audio.into_iter().filter(|f| f["url"].is_string())
+        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)).ok_or(Why::NeedsToken)?;
+    let num = |k: &str| f[k].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    // Without a length there is no telling when the file is complete.
+    if num("contentLength") == 0 { return Err(Why::Unplayable); }
+    Ok(Audio {
+        url: f["url"].as_str().unwrap_or_default().into(),
+        len: num("contentLength"),
+        dur_ms: num("approxDurationMs"),
+        mime: f["mimeType"].as_str().unwrap_or_default().into(),
+        bitrate: f["bitrate"].as_u64().unwrap_or(0) as u32,
+        loudness_db: f["loudnessDb"].as_f64().or_else(|| v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64()).unwrap_or(0.0) as f32,
+    })
+}
+
+/// Until when an address is worth keeping: its own `expire` minus ten minutes, or an hour when it does not say, never over six hours.
+fn address_end(url: &str) -> Instant {
+    let now = crate::now_ms();
+    let end = url.split(['?', '&']).find_map(|p| p.strip_prefix("expire=")).and_then(|s| s.parse::<i64>().ok())
+        .map(|t| t * 1000 - URL_KEEP_BACK_MS).unwrap_or(now + 3_600_000);
+    let left = (end - now).clamp(0, 6 * 3_600_000) as u64;
+    Instant::now() + Duration::from_millis(left)
 }
 
 fn auth_header(cookie: &str) -> Result<String> {
@@ -496,5 +634,73 @@ mod tests {
         let a = Instant::now(); c.turn_soon("next"); assert!(a.elapsed() < Duration::from_secs(2));
         // Asking again while it rests does not make it longer.
         c.refused("search"); assert!(c.rests("search").is_some_and(|s| s <= 60));
+    }
+    fn answer(v: Value) -> std::result::Result<Audio, Why> { parse_player(&v) }
+    #[test]
+    fn the_player_answer_is_read_by_what_it_says() {
+        let ok = json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "video/mp4; codecs=\"avc1\"", "url": "https://v", "bitrate": 900000, "contentLength": "99"},
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://a-low", "bitrate": 65000, "contentLength": "10"},
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://a-high", "bitrate": 135000, "contentLength": "20", "approxDurationMs": "2000", "loudnessDb": -5.0},
+            {"mimeType": "audio/webm; codecs=\"opus\"", "url": "https://w", "bitrate": 160000, "contentLength": "30"}
+        ]}});
+        let a = answer(ok).unwrap(); assert_eq!(a.url, "https://a-high"); assert_eq!((a.len, a.bitrate, a.dur_ms), (20, 135_000, 2000)); assert_eq!(a.loudness_db, -5.0);
+        // The right shape, but no direct address: the client now needs a token.
+        let token = json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "signatureCipher": "s=1&url=https%3A%2F%2Fa", "bitrate": 135000, "contentLength": "20"}
+        ]}});
+        assert_eq!(answer(token).unwrap_err(), Why::NeedsToken);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "video/mp4; codecs=\"avc1\"", "url": "https://v", "bitrate": 900000, "contentLength": "99"}]}})).unwrap_err(), Why::Unplayable);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"mimeType": "audio/mp4", "url": "https://a", "bitrate": 135000}]}})).unwrap_err(), Why::Unplayable);
+        // An identity that is asked to prove it is not a robot is only resting; one asked to sign in for good is not.
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"}})).unwrap_err(), Why::BotCheck);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Please sign in"}})).unwrap_err(), Why::BotCheck);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "This video is private."}})).unwrap_err(), Why::Unplayable);
+        // A page that has to be reloaded means this client no longer hands out direct addresses.
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "The page needs to be reloaded."}})).unwrap_err(), Why::NeedsToken);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})).unwrap_err(), Why::Unplayable);
+        assert_eq!(answer(json!({"playabilityStatus": {"status": "ERROR", "reason": "This video is unavailable"}})).unwrap_err(), Why::Unplayable);
+        assert_eq!(answer(json!({})).unwrap_err(), Why::Unplayable);
+    }
+    #[test]
+    fn http_answers_are_told_apart() {
+        assert_eq!(why_status(401), Why::Refused); assert_eq!(why_status(403), Why::Refused); assert_eq!(why_status(429), Why::Refused);
+        assert_eq!(why_status(400), Why::NeedsToken); assert_eq!(why_status(404), Why::NeedsToken);
+        assert_eq!(why_status(500), Why::Offline); assert_eq!(why_status(503), Why::Offline);
+    }
+    #[test]
+    fn only_some_answers_rest_a_client() {
+        assert_eq!(Why::NeedsToken.rest(), Some(Duration::from_secs(8 * 3600)));
+        assert_eq!(Why::BotCheck.rest(), Some(Duration::from_secs(10 * 60)));
+        assert_eq!(Why::Refused.rest(), Some(Duration::from_secs(2 * 60)));
+        assert_eq!(Why::Unplayable.rest(), None); assert_eq!(Why::Offline.rest(), None);
+    }
+    #[test]
+    fn an_address_is_kept_until_shortly_before_it_expires() {
+        let far = address_end("https://x/audio?expire=9999999999"); let left = far.saturating_duration_since(Instant::now());
+        assert!(left <= Duration::from_secs(6 * 3600) && left > Duration::from_secs(6 * 3600 - 60), "{left:?}");
+        let hour = address_end("https://x/audio").saturating_duration_since(Instant::now());
+        assert!(hour <= Duration::from_secs(3600) && hour > Duration::from_secs(3500), "{hour:?}");
+        assert_eq!(address_end("https://x/audio?expire=1").saturating_duration_since(Instant::now()), Duration::ZERO);
+    }
+    #[test]
+    fn a_kept_address_is_used_again_and_a_rejected_one_moves_to_the_next_client() {
+        let c = Client::default(); let a = Audio { url: "https://x/audio?expire=9999999999".into(), len: 123, mime: "audio/mp4".into(), bitrate: 128_000, dur_ms: 1000, loudness_db: -5.0 };
+        c.keep_address("v1", &a, 1);
+        // A kept address answers without going to the network, so this works in a test.
+        assert_eq!(c.audio("v1").unwrap().url, a.url);
+        c.invalidate("v1"); assert!(!c.urls.read().contains_key("v1")); assert_eq!(c.preferred("v1"), 2);
+        c.keep_address("v1", &a, 1); assert_eq!(c.preferred("v1"), 2); // an address that simply ran out also rotates
+    }
+    #[test]
+    fn a_client_in_rest_is_skipped_and_an_expired_rest_is_forgotten() {
+        let c = Client::default(); assert!(!c.cooling(0));
+        c.health.lock().insert(0, Instant::now() + Duration::from_secs(60)); assert!(c.cooling(0));
+        c.health.lock().insert(1, Instant::now() - Duration::from_secs(1)); assert!(!c.cooling(1)); assert!(!c.health.lock().contains_key(&1));
+        // With every client resting, a song is refused at once instead of hammering them again.
+        for i in 0..PLAYERS.len() { c.health.lock().insert(i, Instant::now() + Duration::from_secs(60)); }
+        assert_eq!(c.audio("not-cached").unwrap_err().to_string(), "refused");
     }
 }

@@ -1,5 +1,6 @@
 package app.euterpe.player
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -37,7 +38,11 @@ class MainActivity : TauriActivity() {
     Playback.begin(this)
     Google.window = this
     Native.ready()
+    if (savedInstanceState == null) Files.hand(this, intent)
   }
+
+  /** A sound file opened from another app. */
+  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); Files.hand(this, intent) }
 
   override fun onStart() { super.onStart(); if (lost) { lost = false; recreate() }; Native.act("back", 0) }
 
@@ -107,6 +112,14 @@ class MainActivity : TauriActivity() {
       val wanted = "android.permission.ACCESS_LOCAL_NETWORK"
       if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(wanted) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(wanted), 37)
     }
+
+    /** Music files on this device can be read only with this permission. The answer goes to the player. */
+    @JavascriptInterface
+    fun sounds() = runOnUiThread { if (Files.allowed(this@MainActivity)) Native.act("sounds", 1) else this@MainActivity.requestPermissions(arrayOf(Files.RIGHT)) { Native.act("sounds", if (it == true) 1 else 0) } }
+
+    /** What the person may change about this app in the system. */
+    @JavascriptInterface
+    fun rights() = runOnUiThread { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null))) }
 
     @JavascriptInterface
     fun dark(on: Boolean) = runOnUiThread {

@@ -41,10 +41,11 @@ struct Inner {
     stop: Option<u64>, soft: bool, medley: bool, /// The queue is one of the person's own lists and may have songs woven in, counted from the entry with this number.
     woven: Option<u64>, /// Songs of the person's own heard since the last one from outside, before the queue was replaced.
     since: usize, weaving: bool, /// Rises when songs are to be woven in anew, so that a round begun before stops.
-    weft: u64, until: Option<Until>, undo: Vec<Mark>, marks: u64,
+    weft: u64, until: Option<Until>, undo: Vec<Mark>, marks: u64, /// Where these songs come from, as the interface named it: a playlist, a station, a search.
+    src: Value,
 }
 /// The queue as it was before a change.
-struct Mark { list: Vec<Entry>, at: usize, pos: u64, shuffle: bool, order: Vec<u64>, until: Option<Until>, repeat: Repeat }
+struct Mark { list: Vec<Entry>, at: usize, pos: u64, shuffle: bool, order: Vec<u64>, until: Option<Until>, repeat: Repeat, src: Value }
 /// What the official player may play for a song: the song itself, or uploads of it whose owner allows that. `looked`: the search for those has been done.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Stand { at: i64, looked: bool, list: Vec<Track> }
@@ -75,8 +76,11 @@ pub struct Settings { pub volume: f32, pub speed: f64, /// Let the pitch follow 
     pub tape_speed: bool, pub crossfade: u32, pub eq: [f32; 10], pub normalise: bool, pub autoplay: bool, pub explore: f32, /// After how many songs of an own list one from outside is woven in; 0 is never.
     pub weave: u8, pub tray: bool, pub cache_mb: u64, pub push_likes: bool, /// Offer songs whose YouTube address was copied.
     pub copied: bool, pub official: bool, /// Lyrics in the reader's own Chinese writing.
-    pub script: bool, pub ui: Value }
-impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, /* Published installers start with YouTube's own player. */ official: option_env!("EUTERPE_OFFICIAL").is_some(), script: true, ui: json!({}) } } }
+    pub script: bool, /// The list of favourites by the name it has on every device; empty finds it by what it is called, `-` is none.
+    pub best: String, /// How the favourites weigh against songs that were only liked: 0 alike, 1 more, 2 alone.
+    pub heed: u8, /// Fetch new versions by itself.
+    pub renew: bool, pub ui: Value }
+impl Default for Settings { fn default() -> Self { Self { volume: 0.8, speed: 1.0, tape_speed: false, crossfade: 0, eq: [0.0; 10], normalise: true, autoplay: true, explore: 0.3, weave: 6, tray: true, cache_mb: 1024, push_likes: false, copied: true, /* Published installers start with YouTube's own player. */ official: option_env!("EUTERPE_OFFICIAL").is_some(), script: true, best: String::new(), heed: 1, renew: true, ui: json!({}) } } }
 
 /// A track with display fields worked out.
 pub fn view(t: &Track) -> Value {
@@ -94,6 +98,7 @@ impl Player {
         if let Some((list, at, repeat, pos)) = db.kv("queue").and_then(|s| serde_json::from_str::<(Vec<Entry>, usize, Repeat, u64)>(&s).ok()) {
             i.key = list.iter().map(|e| e.key).max().unwrap_or(0); i.at = at.min(list.len().saturating_sub(1)); i.list = list; i.repeat = repeat; i.paused_at = Some(pos); i.kept = db.kv("part").and_then(|s| serde_json::from_str(&s).ok()); if let Some((on, order)) = db.kv("mixed").and_then(|s| serde_json::from_str::<(bool, Vec<u64>)>(&s).ok()) { i.shuffle = on; i.key = order.iter().copied().max().unwrap_or(0).max(i.key); i.order = order; } if let Some(s) = db.kv("woven") { let mut p = s.split(' '); i.woven = p.next().and_then(|x| x.parse().ok()); i.since = p.next().and_then(|x| x.parse().ok()).unwrap_or(0); }
         }
+        i.src = db.kv("from").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let places = db.places().unwrap_or_default(); let p = Arc::new(Self { places: RwLock::new(places), engine: Engine::start(), client, db, cache, emit, seen, i: Mutex::new(i), token: AtomicU64::new(1), trying: AtomicU64::new(0), side: Mutex::new(None), agent: euterpe_core::innertube::agent(), seeing: AtomicBool::new(false), timing: AtomicBool::new(false), turn: ReentrantMutex::new(()), settings: Mutex::new(settings) });
         p.apply();
         let me = p.clone(); std::thread::Builder::new().name("player".into()).stack_size(512 << 10).spawn(move || me.run()).expect("thread");
@@ -103,8 +108,8 @@ impl Player {
     /// Speed of the current song: its own, or the general one.
     fn pace(&self) -> f64 { let s = self.settings.lock().speed; self.current().map(|t| self.own(&t.id).speed).filter(|x| *x > 0.0).unwrap_or(s) }
     pub fn save_settings(&self) { let s = serde_json::to_string(&*self.settings.lock()).unwrap_or_default(); let _ = self.db.set_kv("settings", &s); }
-    fn save(&self) { let i = self.i.lock(); let from = i.at.saturating_sub(30); let mixed = serde_json::to_string(&(i.shuffle, &i.order)).unwrap_or_default(); let woven = i.woven.map(|k| format!("{k} {}", i.since)).unwrap_or_default(); let pos = self.place(&i); let s = serde_json::to_string(&(&i.list[from.min(i.list.len())..], i.at - from, i.repeat, pos)).unwrap_or_default();
-        let part = if i.paused_at.is_some() { i.kept } else if i.noted == i.want { None } else { i.list.get(i.at).map(|e| (e.key, i.carry + if i.embed { i.heard } else if i.loading { 0 } else { self.engine.heard() })) }; drop(i); let _ = self.db.set_kv("queue", &s); let _ = self.db.set_kv("mixed", &mixed); let _ = self.db.set_kv("woven", &woven); let _ = self.db.set_kv("part", &serde_json::to_string(&part).unwrap_or_default()); }
+    fn save(&self) { let i = self.i.lock(); let from = i.at.saturating_sub(30); let mixed = serde_json::to_string(&(i.shuffle, &i.order)).unwrap_or_default(); let woven = i.woven.map(|k| format!("{k} {}", i.since)).unwrap_or_default(); let src = i.src.to_string(); let pos = self.place(&i); let s = serde_json::to_string(&(&i.list[from.min(i.list.len())..], i.at - from, i.repeat, pos)).unwrap_or_default();
+        let part = if i.paused_at.is_some() { i.kept } else if i.noted == i.want { None } else { i.list.get(i.at).map(|e| (e.key, i.carry + if i.embed { i.heard } else if i.loading { 0 } else { self.engine.heard() })) }; drop(i); let _ = self.db.set_kv("queue", &s); let _ = self.db.set_kv("mixed", &mixed); let _ = self.db.set_kv("woven", &woven); let _ = self.db.set_kv("from", &src); let _ = self.db.set_kv("part", &serde_json::to_string(&part).unwrap_or_default()); }
     pub fn persist(&self) { self.save(); }
     /// Whether somebody can be looking.
     pub fn watched(&self) -> bool { (self.seen)() }
@@ -150,7 +155,7 @@ impl Player {
         let pos = self.position(); let speed = self.pace(); let s = self.settings.lock().clone();
         // Everything is copied first: the library is not asked while the queue is held.
         let (e, stand, next, mut v) = { let i = self.i.lock(); (i.list.get(i.at).cloned(), i.stand.clone(), self.next_index(&i).and_then(|n| i.list.get(n)).cloned(),
-            json!({"at": i.at, "count": i.list.len(), "rev": i.rev, "repeat": i.repeat, "shuffle": i.shuffle, "loading": i.loading, "embed": i.embed, "error": i.error, "until": i.until.as_ref().map(|u| u.end), "medley": i.medley, "mixes": i.woven.is_some(), "undo": i.undo.len(), "marks": i.marks,
+            json!({"at": i.at, "count": i.list.len(), "rev": i.rev, "repeat": i.repeat, "shuffle": i.shuffle, "loading": i.loading, "embed": i.embed, "error": i.error, "until": i.until.as_ref().map(|u| u.end), "medley": i.medley, "mixes": i.woven.is_some(), "from": i.src, "undo": i.undo.len(), "marks": i.marks,
                 "sleep": match i.sleep { Some(Sleep::At(t)) => json!(t), Some(Sleep::Track) => json!("track"), Some(Sleep::After(k)) => json!({"after": k}), None => Value::Null }})) }; let e = e.as_ref();
         let sig = e.and_then(|e| self.db.is_liked(&e.track.id).ok()).unwrap_or(false);
         let shown = e.map(|e| { let mut v = view(&e.track); if let Some(x) = &stand { let c = view(x); v["stand_in"] = json!({"id": x.id, "name": c["name"], "by": c["by"], "dur": x.dur, "video": x.video}); } v });
@@ -187,12 +192,12 @@ impl Player {
     }
     fn length(&self, t: &Track, medley: bool) -> u64 { let (a, b) = self.part(t, medley); b - a }
     /// Keep the queue as it is now, so the next change can be taken back.
-    fn mark(&self, i: &mut Inner) { if i.list.is_empty() { return; } let pos = self.place(i); let x = Mark { list: i.list.clone(), at: i.at, pos, shuffle: i.shuffle, order: i.order.clone(), until: i.until.clone(), repeat: i.repeat }; i.marks += 1; i.undo.push(x);
+    fn mark(&self, i: &mut Inner) { if i.list.is_empty() { return; } let pos = self.place(i); let x = Mark { list: i.list.clone(), at: i.at, pos, shuffle: i.shuffle, order: i.order.clone(), until: i.until.clone(), repeat: i.repeat, src: i.src.clone() }; i.marks += 1; i.undo.push(x);
         // Each step holds a whole queue, so long queues keep fewer steps.
         while i.undo.len() > 30 || (i.undo.len() > 4 && i.undo.iter().map(|m| m.list.len()).sum::<usize>() > 2000) { i.undo.remove(0); } }
     pub fn undo(self: &Arc<Self>) -> bool {
         let _turn = self.turn.lock();
-        let to = { let mut i = self.i.lock(); let Some(Mark { list: l, at, pos, shuffle, order, until, repeat }) = i.undo.pop() else { return false }; i.shuffle = shuffle; i.order = order; let now = i.list.get(i.at).map(|e| (e.key, e.track.id.clone())); let same = l.iter().position(|e| now.as_ref() == Some(&(e.key, e.track.id.clone())));
+        let to = { let mut i = self.i.lock(); let Some(Mark { list: l, at, pos, shuffle, order, until, repeat, src }) = i.undo.pop() else { return false }; i.src = src; i.shuffle = shuffle; i.order = order; let now = i.list.get(i.at).map(|e| (e.key, e.track.id.clone())); let same = l.iter().position(|e| now.as_ref() == Some(&(e.key, e.track.id.clone())));
             i.list = l; i.at = same.unwrap_or(at); i.rev += 1; i.born += 1; if i.until.is_some() && until.is_none() { i.repeat = repeat; } i.until = until.filter(|u| u.end > now_ms()); if same.is_some() { None } else { Some(pos) } };
         match to { Some(p) => { let on = self.is_playing(); self.load(p, on) } None => { self.refit(); self.tell(); self.prepare(); } } true
     }
@@ -239,6 +244,8 @@ impl Player {
     }
 
     fn entries(i: &mut Inner, ts: Vec<Track>, auto: bool) -> Vec<Entry> { ts.into_iter().map(|track| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect() }
+    /// The songs loved most, and how much they weigh against the others.
+    pub fn best(&self) -> (HashSet<String>, u8) { let (chosen, heed) = { let s = self.settings.lock(); (s.best.clone(), s.heed) }; (self.db.best_list(&chosen).ok().flatten().and_then(|i| self.db.playlist(i).ok()).unwrap_or_default().into_iter().map(|t| t.id).collect(), heed) }
     /// Most of these songs are liked or filed.
     fn mostly_own(&self, ts: &[Track]) -> bool { ts.len() >= 4 && self.db.kept_ids().is_ok_and(|k| ts.iter().filter(|t| k.contains(&t.id)).count() * 10 >= ts.len() * 7) }
     /// Own songs heard since the last one from outside, the current one included.
@@ -246,11 +253,11 @@ impl Player {
         let Some(k) = i.woven else { return i.since }; let to = (i.at + 1).min(i.list.len()); let from = i.list.iter().position(|e| e.key == k).unwrap_or(0).min(to);
         match i.list[from..to].iter().rposition(|e| e.auto) { Some(n) => to - from - n - 1, None => i.since + to - from }
     }
-    /// Replace the queue and start at `at`. `own`: whether these songs are a list of the person's; without an answer the songs tell.
-    pub fn play(self: &Arc<Self>, ts: Vec<Track>, at: usize, shuffle: bool, own: Option<bool>) {
+    /// Replace the queue and start at `at`. `own`: whether these songs are a list of the person's; without an answer the songs tell. `src` says where they come from.
+    pub fn play(self: &Arc<Self>, ts: Vec<Track>, at: usize, shuffle: bool, own: Option<bool>, src: Value) {
         if ts.is_empty() { return; } let own = own.unwrap_or_else(|| self.mostly_own(&ts)); let _turn = self.turn.lock();
         self.leave(false);
-        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; let mut l = Self::entries(&mut i, ts, false); let mut at = at.min(l.len() - 1);
+        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.src = src; let mut l = Self::entries(&mut i, ts, false); let mut at = at.min(l.len() - 1);
           i.order = if shuffle { l.iter().map(|e| e.key).collect() } else { vec![] };
           if shuffle { use rand::seq::SliceRandom; let first = l.remove(at); l.shuffle(&mut rand::rng()); l.insert(0, first); at = 0; }
           // What the guests asked for still gets its turn, right behind the song chosen now.
@@ -261,13 +268,13 @@ impl Player {
     /// What plays here and what comes after it, for another device to go on with.
     pub fn share(&self) -> Option<Value> {
         let t = self.position(); let speed = self.pace(); let i = self.i.lock(); if i.list.get(i.at).is_none_or(|e| files::own(&e.track.id)) { return None; }
-        let l: Vec<Value> = i.list.iter().skip(i.at).filter(|e| !files::own(&e.track.id)).take(120).map(|e| json!({"track": e.track, "auto": e.auto})).collect(); Some(json!({"list": l, "pos": t["pos"], "dur": t["dur"], "speed": speed, "woven": i.woven.is_some()}))
+        let l: Vec<Value> = i.list.iter().skip(i.at).filter(|e| !files::own(&e.track.id)).take(120).map(|e| json!({"track": e.track, "auto": e.auto})).collect(); Some(json!({"list": l, "pos": t["pos"], "dur": t["dur"], "speed": speed, "woven": i.woven.is_some(), "from": i.src}))
     }
     /// Go on with what another device was playing.
     pub fn take_over(self: &Arc<Self>, v: &Value, pos: u64) -> bool {
         let l: Vec<(Track, bool)> = v["list"].as_array().into_iter().flatten().filter_map(|x| Some((serde_json::from_value(x["track"].clone()).ok()?, x["auto"].as_bool().unwrap_or(false)))).collect(); if l.is_empty() { return false; } let _ = self.db.put(&l.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
         let _turn = self.turn.lock(); self.leave(false);
-        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.shuffle = false; i.order = vec![]; i.medley = false; let l: Vec<Entry> = l.into_iter().map(|(track, auto)| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect(); i.since = 0; i.woven = v["woven"].as_bool().unwrap_or(false).then(|| l[0].key); i.list = l; i.at = 0; i.rev += 1; i.misses = 0; }
+        { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; i.shuffle = false; i.order = vec![]; i.medley = false; let l: Vec<Entry> = l.into_iter().map(|(track, auto)| { i.key += 1; Entry { key: i.key, track, auto, asked: 0 } }).collect(); i.since = 0; i.src = v["from"].clone(); i.woven = v["woven"].as_bool().unwrap_or(false).then(|| l[0].key); i.list = l; i.at = 0; i.rev += 1; i.misses = 0; }
         self.load(pos, true); true
     }
     /// Lay out a queue without starting it, when there is nothing to resume.
@@ -283,7 +290,7 @@ impl Player {
     }
     /// Everything after the current song becomes this list. `own` as in `play`; an own list that is put in another order stays one.
     pub fn follow(self: &Arc<Self>, ts: Vec<Track>, own: Option<bool>) {
-        let mostly = own.unwrap_or_else(|| self.mostly_own(&ts)); let _turn = self.turn.lock(); if self.i.lock().list.is_empty() { return self.play(ts, 0, false, own); }
+        let mostly = own.unwrap_or_else(|| self.mostly_own(&ts)); let _turn = self.turn.lock(); if self.i.lock().list.is_empty() { return self.play(ts, 0, false, own, Value::Null); }
         { let mut i = self.i.lock(); self.mark(&mut i); i.born += 1; i.until = None; let at = i.at; if !(own.unwrap_or(true) && (mostly || i.woven.is_some())) { i.since = Self::since(&i); i.woven = None; } else if i.woven.is_none() { i.woven = i.list.get(at).map(|e| e.key); } i.list.truncate(at + 1); let e = Self::entries(&mut i, ts, false); i.list.extend(e); i.rev += 1; } self.tell(); self.prepare();
     }
     pub fn remove(self: &Arc<Self>, keys: &[u64]) {
@@ -359,7 +366,7 @@ impl Player {
             if let Some((_, old)) = i.aim.replace((ms, q.clone())) { old.store(true, Relaxed); } s };
         let ms = ms.min(s.dur_ms.saturating_sub(800)); if s.buf.loaded() < 1.0 { self.tell(); }
         let d = s.deck_unless(ms, q.clone());
-        { let mut i = self.i.lock(); if !i.aim.as_ref().is_some_and(|a| Arc::ptr_eq(&a.1, &q)) { return; } i.aim = None; if !i.cur.as_ref().is_some_and(|c| c.token == s.token) { return; } if let Ok(d) = d { self.engine.cue(d, 0.0, self.engine.is_playing()); } else { let on = self.engine.is_playing(); drop(i); match s.buf.loss() { Some(Loss::Refused) => return self.cut(ms), Some(_) => return if self.renew() { self.load(ms, on) } else { self.frame(ms, Some("cut".into())) }, None => {} } } }
+        { let mut i = self.i.lock(); if !i.aim.as_ref().is_some_and(|a| Arc::ptr_eq(&a.1, &q)) { return; } i.aim = None; if !i.cur.as_ref().is_some_and(|c| c.token == s.token) { return; } if let Ok(d) = d { self.engine.cue(d, 0.0, self.engine.is_playing()); } else { let on = self.engine.is_playing(); drop(i); match s.buf.loss() { Some(Loss::Refused) => return if self.again(&t.id) { self.load(ms, on) } else { self.cut(ms) }, Some(_) => return if self.again(&t.id) { self.load(ms, on) } else { self.frame(ms, Some("cut".into())) }, None => {} } } }
         std::thread::sleep(Duration::from_millis(30)); self.tell(); self.prepare();
     }
     pub fn sleep(&self, v: &Value) { self.i.lock().sleep = match v { Value::String(_) => Some(Sleep::Track), Value::Number(m) => Some(Sleep::At(now_ms() + (m.as_f64().unwrap_or(30.0) * 60_000.0) as i64)), Value::Object(o) => o.get("after").and_then(Value::as_u64).map(Sleep::After), _ => None }; self.last(); self.apply(); self.tell(); }
@@ -532,7 +539,7 @@ impl Player {
         let d = s.deck_unless(from, quit); let mut i = self.i.lock(); if i.want != token || !i.loading { return; }
         match d {
             Ok(d) => { i.cur = Some(s); i.loading = false; i.error = None; let (on, soft) = (i.on, std::mem::take(&mut i.soft)); self.engine.set_next(None); self.engine.cue(d, if soft { 700.0 } else { 0.0 }, on); }
-            Err(_) => { let on = i.on; drop(i); match s.buf.loss() { Some(Loss::Refused) => self.cut(from), Some(_) => if self.renew() { self.load(from, on) } else { self.frame(from, Some("cut".into())) }, None => if self.mend() { self.load(from, on) } else { self.frame(from, Some("unplayable".into())) } } }
+            Err(_) => { let on = i.on; let id = i.list.get(i.at).map(|e| e.track.id.clone()); drop(i); match s.buf.loss() { Some(Loss::Refused) => if id.as_deref().is_some_and(|id| self.again(id)) { self.load(from, on) } else { self.cut(from) }, Some(_) => if id.as_deref().is_some_and(|id| self.again(id)) { self.load(from, on) } else { self.frame(from, Some("cut".into())) }, None => if self.mend() { self.load(from, on) } else { self.frame(from, Some("unplayable".into())) } } }
         }
     }
     /// A song that cannot be decoded gets one more try, from a fresh copy.
@@ -544,6 +551,8 @@ impl Player {
     }
     /// A song's address may be asked for again twice. After that something on the way does not let it through.
     fn renew(&self) -> bool { let mut i = self.i.lock(); let Some(k) = i.list.get(i.at).map(|e| e.key) else { return false }; if i.renewed.0 != k { i.renewed = (k, 0); } i.renewed.1 += 1; i.renewed.1 <= 2 }
+    /// The address in use stopped working: ask for a fresh one, starting with the next client.
+    fn again(&self, id: &str) -> bool { if !self.renew() { return false; } self.client.invalidate(id); true }
     /// Hand the current song to the official player. It has to be in sight: without a window the song waits, and the state says so.
     fn frame(self: &Arc<Self>, pos: u64, why: Option<String>) {
         let Some(t) = self.current() else { return }; if files::own(&t.id) { return self.pass(pos, "file"); }
@@ -615,12 +624,15 @@ impl Player {
         if t.is_some() { self.engine.speed(self.pace()); }
         self.last(); std::thread::sleep(Duration::from_millis(15)); self.tell(); self.save(); self.study(); self.refit(); self.prepare();
     }
-    /// The sound broke off early. Refused by the service: over to the official player. Broken file or an address past its date: open it again at the same place.
+    /// The sound broke off early. Refused or past its date: ask for a fresh address from the next client, at the same
+    /// place. After two fresh tries a refusal goes over to the official player; a broken file is opened once more.
     fn failed(self: &Arc<Self>, token: u64) {
-        let (pos, loss) = { let i = self.i.lock(); if i.want != token || i.loading { return; } (self.engine.broke(), i.cur.as_ref().and_then(|c| c.buf.loss())) };
-        if loss == Some(Loss::Refused) { return self.cut(pos); }
-        if loss.is_some() && !self.renew() { self.i.lock().on = true; return self.frame(pos, Some("cut".into())); }
-        if loss.is_some() || self.mend() { let _turn = self.turn.lock(); let h = self.i.lock().carry + self.engine.heard(); self.load(pos.max(1), true); self.i.lock().carry = h; } else { self.i.lock().on = true; self.frame(pos, Some("unplayable".into())); }
+        let (pos, loss, id) = { let i = self.i.lock(); if i.want != token || i.loading { return; } (self.engine.broke(), i.cur.as_ref().and_then(|c| c.buf.loss()), i.list.get(i.at).map(|e| e.track.id.clone())) };
+        match loss {
+            Some(Loss::Refused) => { if id.as_deref().is_some_and(|id| self.again(id)) { let _turn = self.turn.lock(); let h = self.i.lock().carry + self.engine.heard(); self.load(pos.max(1), true); self.i.lock().carry = h; } else { self.cut(pos); } }
+            Some(_) => { if id.as_deref().is_some_and(|id| self.again(id)) { let _turn = self.turn.lock(); let h = self.i.lock().carry + self.engine.heard(); self.load(pos.max(1), true); self.i.lock().carry = h; } else { self.i.lock().on = true; self.frame(pos, Some("cut".into())); } }
+            None => { if self.mend() { let _turn = self.turn.lock(); let h = self.i.lock().carry + self.engine.heard(); self.load(pos.max(1), true); self.i.lock().carry = h; } else { self.i.lock().on = true; self.frame(pos, Some("unplayable".into())); } }
+        }
     }
     fn cut(self: &Arc<Self>, pos: u64) { let last = self.db.kv("direct_row").and_then(|s| serde_json::from_str(&s).ok()); let row = euterpe_core::innertube::rest(last, now_ms()); let _ = self.db.set_kv("direct_off", &row.1.to_string()); let _ = self.db.set_kv("direct_row", &serde_json::to_string(&row).unwrap_or_default()); { let mut i = self.i.lock(); if !i.loading { i.carry += self.engine.heard(); i.on = self.engine.is_playing() || i.cur.as_ref().is_some_and(|c| c.buf.lost()); } i.next = None; i.aim = None; } self.engine.stop(); self.frame(pos, Some("cut".into())) }
     fn idle(self: &Arc<Self>) { if self.rest() { return; } let turn = self.turn.lock(); let n = { let i = self.i.lock(); if i.loading || i.paused_at.is_some() { return; } self.next_index(&i) }; match n { Some(n) => { self.i.lock().at = n; self.load(0, true) } None => { drop(turn); let me = self.clone(); std::thread::spawn(move || me.extend(true)); } } }
@@ -705,8 +717,8 @@ impl Player {
             // The queue was replaced meanwhile: these songs belong to the old one.
             let stale = { let mut i = self.i.lock(); let s = i.born != born; if s { i.extending = false; i.eager = None; } s }; if stale { return self.extend(false); }
             let sess = self.i.lock().session.clone();
-            if let (Ok(n), Ok(mut sig)) = (self.db.near(), self.db.signals()) {
-                if let Ok(own) = self.db.own_tracks() { let own: std::collections::HashMap<String, Track> = own.into_iter().map(|t| (t.id.clone(), t)).collect(); if let Ok(l) = euterpe_core::love::of(&self.db, &own, &n, &sig, &euterpe_core::love::duels(&self.db)) { euterpe_core::love::lean(&mut sig, &own, &l, now_ms(), Default::default()); } }
+            if let (Ok(n), Ok(mut sig)) = (self.db.near(), self.db.signals()) { let (best, heed) = self.best(); taste::keep(&mut sig, &best, now_ms());
+                if let Ok(own) = self.db.own_tracks() { let own: std::collections::HashMap<String, Track> = own.into_iter().map(|t| (t.id.clone(), t)).collect(); if let Ok(l) = euterpe_core::love::of(&self.db, &own, &n, &sig, &euterpe_core::love::duels(&self.db)) { euterpe_core::love::lean(&mut sig, &own, &l, now_ms(), Default::default()); } } taste::tier(&mut sig, &best, heed);
                 let q = taste::queue(&r, &n, &sig, &sess, s.explore, &have); let mut i = self.i.lock(); if i.born != born { i.extending = false; i.eager = None; drop(i); return self.extend(false); } let e = Self::entries(&mut i, q.into_iter().filter(|t| !names.contains(&taste::song_key(t))).take(20).collect(), true); ok = !e.is_empty(); i.list.extend(e); i.rev += 1; }
         }
         let _turn = self.turn.lock(); let (play, n) = { let mut i = self.i.lock(); i.extending = false;

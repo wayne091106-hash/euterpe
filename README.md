@@ -6,7 +6,7 @@
 
 **A music player where the song is a night sky.**
 
-Plays the YouTube Music catalogue and the files on your computer. Rust, Tauri and Svelte. Windows, with previews for Android, macOS and Linux.
+Plays the YouTube Music catalogue and the files on your computer or phone. Rust, Tauri and Svelte. Windows and Android, with previews for macOS and Linux.
 
 English · [繁體中文](README.zh-TW.md)
 
@@ -33,9 +33,11 @@ Each theme shows how far the song has come in its own way, and by default the pl
 
 What you finish, skip, replay and save all count, and it is worked out on your own computer. Every suggestion says why it is there, and you can rule out a song or a singer for good. Playing your own lists, it can slip in a song you have not saved yet, as often as you like or never.
 
+The home page is a row of stations, each started with one press: familiar and new songs mixed, songs like the one playing, your favourites, songs you have not heard for a while. You choose how much of the mix is new and what the suggestions listen to.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/home-light.webp">
-  <img src="docs/pictures/home-dark.webp" width="100%" alt="The home page: what plays now and what comes next, along a line of clock time">
+  <img src="docs/pictures/home-dark.webp" width="100%" alt="The home page: what plays now, and stations that start with one press">
 </picture>
 
 ## Your music, drawn
@@ -51,13 +53,15 @@ Every song keeps the colours of its cover, so a playlist looks like itself and a
 
 ## And also
 
-- **Your own files too.** Add folders, drop files on the window or open them from the file manager: MP3, FLAC, WAV, AAC, ALAC, OGG, Opus and AIFF. A file of a song you have saved plays in its place, with no connection needed. Files without a cover get one drawn for them. On computers only.
+- **Saved is not the same as favourite.** Songs come into the library through a heart; a star marks the ones you love. Play either, or let favourites come up more often.
+- **Your own files too.** Add folders, drop files on the window or open them from another app: MP3, FLAC, WAV, AAC, ALAC, OGG, Opus and AIFF. A file of a song you have saved plays in its place, with no connection needed. Files without a cover get one drawn for them. On Android you pick from the folders that hold music.
 - **Bring everything along.** Drop in a Google Takeout archive as it is, or a CSV, or paste links. Comments, searches and subscriptions in the archive are never read.
 - **What is this song?** Recognises what is playing around you or on the computer. A recording it could not place is kept for another try. Humming searches your own songs.
 - **Lyrics in time**, with an editor and a version that floats on the desktop. Traditional and Simplified Chinese are converted for you.
 - **Queues with a plan.** End at 23:00 sharp, build from slow to fast, follow the colours of the covers, or play only the choruses.
 - **Friends can ask for songs** from their phones on the same Wi-Fi, no app needed.
 - **One library on every device** through a hidden folder in your own Google Drive. There is no server of ours.
+- **Keeps itself up to date.** A computer fetches new versions and puts them in place when nothing plays. A phone tells you and installs them from inside the app.
 - **Quiet when hidden.** In the tray it takes 36 to 49 MB and no processor time.
 - English, 繁體中文, 简体中文, 日本語.
 
@@ -68,7 +72,7 @@ Every song keeps the colours of its cover, so a playlist looks like itself and a
 | | |
 |---|---|
 | Windows 10 and 11 | `x64-setup.exe`. Used daily. The installer has no paid certificate, so Windows may ask once: *More info*, then *Run anyway*. |
-| Android 8 and later | `arm64.apk`. Preview: runs on an emulator, not tried on a phone yet. |
+| Android 8 and later | `arm64.apk`. Used on a phone, though not on many models yet. |
 | macOS on Apple silicon | `aarch64.dmg`. Preview: builds and starts on a test machine, nobody has used it yet. |
 | Linux | `.AppImage` or `.deb`. Preview, the same as macOS. |
 
@@ -93,7 +97,7 @@ out removes both. The recogniser compares sound with the user's own songs on thi
 into a fingerprint and sends that to Shazam; the recording itself is never sent. A recording that was not recognised is
 kept on this device so it can be tried again later, and can be deleted on the recogniser page. Humming is compared on this
 device only. Your own sound files are only read, and what they are called stays on this device; only looking up lyrics or similar songs sends a title and an artist. Guest requests are served on the home network only, under a random address that ends
-with the session. Lyrics come from LRCLIB; the song name and artist are sent there.
+with the session. Lyrics come from LRCLIB; the song name and artist are sent there. To look for a new version the app reads one file from this project's releases on GitHub; the setting for updates turns that off.
 
 **Not affiliated.** Euterpe is an independent project. It is not affiliated with or endorsed by Google, YouTube, Shazam or LRCLIB, whose names
 belong to their owners. It hosts no music. Each person is responsible for following the terms of the services they use with it. Direct playback is not covered by YouTube's terms of service; the player can also be set to use YouTube's own embedded player only.

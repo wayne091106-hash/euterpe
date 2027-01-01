@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { invoke, Channel, convertFileSrc } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { words, guess } from './i18n.js'
+import { words, guess, tables } from './i18n.js'
 import { pigments, image, idOf } from './tint.js'
 import { shape } from './frame.js'
 import { cast } from './cast.js'
@@ -9,9 +9,9 @@ import { away } from './sight.svelte.js'
 export const s = $state({
   now: { track: null, time: { pos: 0, dur: 0, playing: false, waiting: false, loaded: 0 }, liked: false, repeat: 'off', shuffle: false, speed: 1, volume: .8, sleep: null, embed: false, error: null, next: null, rev: 0 },
   set: null, liked: new Set(), lists: [], page: { name: 'today' }, back: [], full: false, side: false, focus: null, toast: null, menu: null, ask: null, lyrics: null, pig: null, score: null, cap: null, hold: false, job: null, account: null, libRev: 0, homeRev: 0, q: { at: 0, list: [], rev: -1 }, aside: [], cloud: null, copied: [], start: 0, typed: '', seat: null, hearing: null, disk: null, drag: { on: false, sound: false, at: -1e9 }, held: null, lit: true, flick: null, vol: null,
-  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
+  narrow: innerWidth < 760, mini: false, drill: null, words: false, near: false, dir: 0, dock: false, tuck: false, best: { id: null, ids: new Set(), auto: true }, renew: null, found: null, sheet: false, world: 'field', u: 1, tall: false, sysDark: matchMedia('(prefers-color-scheme: dark)').matches,
 })
-const UI = { theme: 'auto', mode: 'dark', redraw: true, lang: guess(), vert: true, motion: true, sky: 'auto', found: [] }
+const UI = { theme: 'auto', mode: 'dark', redraw: true, lang: guess(), vert: true, motion: true, sky: 'auto', found: [], tap: 'list' }
 export const THEMES = ['field', 'sail', 'ecl', 'rain', 'dome', 'roof', 'plain']
 export const ui = $state({ ...UI })
 export const dark = () => (ui.mode === 'auto' ? s.sysDark : ui.mode === 'dark')
@@ -63,7 +63,7 @@ export const long = ms => { const m = Math.round(ms / 6e4), h = m / 60 | 0; retu
 function state(n) {
   const old = s.now.track?.id; if ((n.marks ?? 0) > (s.now.marks ?? 0)) turned = Date.now(); s.now = n; tick(n.time); if (n.rev !== s.q.rev || n.at !== s.q.at || n.medley !== s.q.medley) pull(n); if (n.track?.id !== old) changed(n.track)
   if (n.embed && !embedded && (n.error === 'cut' || n.direct_off)) { const k = String(n.direct_off ?? ''); if (!k || localStorage.off !== k) toast(k ? t('direct_off', hm(n.direct_off)) : t('official_now')); localStorage.off = k; embedded = true }
-  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => toast(t('away'), l.length > 2 && { label: t('local_go'), run: () => play(l) })); if (er === 'file') toast(t('file_gone')); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
+  const er = n.error ?? (n.time.away ? 'offline' : null); if (er !== err) { err = er; if (er === 'offline') api('local').catch(() => []).then(l => toast(t('away'), l.length > 2 && { label: t('local_go'), run: () => play(l, 0, false, null, { k: 'local' }) })); if (er === 'file') toast(t('file_gone')); if (er === 'window') toast(t('no_window')); if (er === 'output') toast(t('no_output')) }
 }
 let err = null, embedded = false, pulling = 0, turned = 0
 // One history for everything that can be taken back. The queue keeps its own; whichever changed last goes first.
@@ -80,7 +80,7 @@ async function changed(tr) {
 }
 export async function again() { const tr = s.now.track, id = tr?.id; if (!id) return; try { const l = await api('lyrics', { track: tr }); if (s.now.track?.id === id) s.lyrics = l } catch { if (s.now.track?.id === id) s.lyrics = { lines: [], synced: false, none: true } } }
 export function toast(text, act) { const id = Math.random(); s.toast = { id, text, act }; setTimeout(() => { if (s.toast?.id === id) s.toast = null }, act ? 7000 : 2600) }
-export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_sound', 'no_folder', 'no_device', 'denied', 'full'].includes(k) ? t(k) : t('failed') }
+export function explain(e) { const k = String(e?.message ?? e); if (k === 'busy') return t('busy_s'); return ['offline', 'unplayable', 'signed_out', 'format', 'link', 'empty', 'importing', 'no_sound', 'no_folder', 'no_device', 'denied', 'full', 'renew_failed'].includes(k) ? t(k) : t('failed') }
 export const attempt = async (p, ok) => { try { const r = await p; if (ok) toast(ok); return r } catch (e) { toast(explain(e)) } }
 
 let saving
@@ -105,12 +105,15 @@ const over = async p => { const n = s.q.list.slice(s.q.at + 1).filter(x => x.ask
 /** Sharing between devices: `on`, `cancel`, `now`, `off`, `take`, `pass`. */
 export const cloud = async (what, x = {}) => { const v = await attempt(api('cloud', { do: what, lang: ui.lang, ...x })); if (v) s.cloud = v; return v }
 /** `own`: whether this is a list of the person's, which may have songs from outside woven in. Left out, the player sees from the songs. */
-export const play = (tracks, at = 0, shuffle = false, own) => over(() => api('play', { tracks: $state.snapshot(tracks), at, shuffle, own })), radio = track => over(() => api('radio', { track }))
+export const play = (tracks, at = 0, shuffle = false, own, from = null) => over(() => api('play', { tracks: $state.snapshot(tracks), at, shuffle, own, from: $state.snapshot(from) })), radio = track => over(() => api('radio', { track }))
 /** Not to be offered again: this song, or everything by its singer. What the person has saved stays theirs. */
 async function shun(track, singer, x) { const mark = await attempt(api('block', { track, singer })); if (mark === undefined) return; x.gone?.(); if (s.page.name !== 'today') s.homeRev++; undoable(singer ? t('blocked_by', track.by) : t('blocked', track.name), async () => { await api('block', { track, singer, on: false }); if (mark && s.now.marks === mark) await api('undo'); x.back?.(); s.homeRev++ }) }
 const less = (track, x) => { const by = track.by && { label: t('songs_by', track.by), run: () => shun(track, true, x) }; if (s.liked.has(track.id)) return by && { label: t('less_by', track.by), run: by.run }; const one = { label: t('this_song'), run: () => shun(track, false, x) }; return { label: t('dislike'), ...(by ? { sub: [one, by] } : { run: one.run }) } }
 export async function like(track, on) { on ??= !s.liked.has(track.id); const n = new Set(s.liked); on ? n.add(track.id) : n.delete(track.id); s.liked = n; if (s.now.track?.id === track.id) s.now.liked = on; const one = $state.snapshot(track), tag = 'like ' + track.id; for (let i = acts.length; i--;) if (acts[i].tag === tag) acts.splice(i, 1); const was = await attempt(api('like', { track: one, on }))
   if (!on && was) undoable(t('unliked', track.name ?? track.title), async () => { const m = new Set(s.liked); m.add(one.id); s.liked = m; if (s.now.track?.id === one.id) s.now.liked = true; await attempt(api('like', { track: one, on: true, was })) }, tag) }
+/** The favourites are a playlist of the person's; which one, they decide. */
+export const loadBest = async () => { const b = await api('best').catch(() => null); if (b) s.best = { id: b.id, auto: b.auto, ids: new Set(b.ids) } }
+export const star = async (track, on) => { on ??= !s.best.ids.has(track.id); const one = $state.snapshot(track), put = v => { const n = new Set(s.best.ids); v ? n.add(one.id) : n.delete(one.id); s.best = { ...s.best, ids: n }; return attempt(api('favour', { track: one, on: v, name: t('best') })) }; if (await put(on) === undefined) return loadBest(); undoable(t(on ? 'best_in' : 'best_out', one.name ?? one.title), () => put(!on)) }
 export const undo = async () => { if (acts.length && acts.at(-1).at >= turned) { const a = acts.pop(); await a.run(); return toast(t('undone_of', a.text)) } if (await api('undo')) toast(t('undone_q')) }
 export const setAside = async (l, say = true) => { const have = new Set(l.map(x => x.id)); await api('set_aside', { tracks: [...$state.snapshot(l), ...$state.snapshot(s.aside).filter(x => !have.has(x.id))].slice(0, 200) }); if (say) undoable(t('aside_ok'), () => dropAside(l.map(x => x.id))) }
 export const dropAside = ids => api('set_aside', { tracks: $state.snapshot(s.aside).filter(x => !ids.includes(x.id)) })
@@ -140,7 +143,7 @@ export async function openTrackMenu(e, track, extra = {}) {
   const have = new Set(s.lists.length ? await api('lists_of', { id: track.id }).catch(() => []) : []), file = l => { const on = have.has(l.id), put = () => api('add_to', { id: l.id, tracks: [plain] }).then(refreshLists), out = () => api('remove_from', { id: l.id, track: plain.id }).then(refreshLists); return { label: l.name, on, run: async () => { if (await attempt((on ? out : put)().then(() => 1))) undoable(t(on ? 'out_of' : 'added_to', l.name), on ? put : out) } } }
   s.menu = { id: track.id, x: pt ? cx : r.right, y: pt ? cy : r.bottom + 4, top: pt ? undefined : r.top, right: !pt, items: [
     { label: t('play_next'), run: () => attempt(api('enqueue', { tracks: [plain], next: true }), t('queued')) }, { label: t('play_last'), run: () => attempt(api('enqueue', { tracks: [plain] }), t('queued')) }, { label: t('to_aside'), run: () => setAside([plain]) }, { label: t('radio'), run: () => radio(plain) }, null,
-    { label: s.liked.has(track.id) ? t('unlike') : t('like'), run: () => like(plain) },
+    { label: s.liked.has(track.id) ? t('unlike') : t('like'), run: () => like(plain) }, { label: t(s.best.ids.has(track.id) ? 'best_off' : 'best_on'), run: () => star(plain) },
     { label: t('add_to'), sub: [{ label: t('new_list'), run: () => newList([plain]) }, ...(s.lists.length ? [null] : []), ...s.lists.map(file)] }, null,
     ...(track.id === s.now.track?.id ? [s.lyrics?.synced && { label: t('dr'), run: drill }, !mobile && { label: t('wd'), on: s.words, run: () => invoke('words', { on: !s.words }).catch(() => {}) }] : []),
     { label: t('song_page'), run: () => go('song', { track: plain }) },
@@ -156,27 +159,33 @@ export function watch(fn) { const c = new Channel(); c.onmessage = fn; invoke('l
 /** Stay on the line being sung. */
 export function drill() { const l = (s.lyrics?.synced ? s.lyrics.lines : []).filter(x => x.text); if (!l.length) return toast(t('dr_none')); const p = clock() + 200, i = Math.max(0, l.findLastIndex(x => x.at <= p)); s.full = true; s.drill = { i, n: 1 } }
 export const mobile = /Android|iPhone|iPad/.test(navigator.userAgent)
+// Words that name the device are others on a phone.
+if (mobile) for (const w of Object.values(tables)) for (const k in w) if (k.endsWith('_m')) w[k.slice(0, -2)] = w[k]
+// A finger does not hover, and a phone leaves the last thing touched in that state. What hovering shows on a computer is shown while pressing instead.
+if (mobile) { const seen = new WeakSet(), turn = l => { for (const r of l) { if (r.selectorText?.includes(':hover')) r.selectorText = r.selectorText.replaceAll(':hover', ':active'); if (r.cssRules?.length) turn(r.cssRules) } }, all = () => { for (const h of document.styleSheets) if (!seen.has(h)) try { turn(h.cssRules); seen.add(h) } catch { /* not read yet */ } }; all(); document.addEventListener('load', all, true) }
 export async function boot() {
   if (window.Shell) {
     window.__edges = () => String(window.Shell.getEdges()).split(' ').forEach((x, i) => document.documentElement.style.setProperty('--s' + 'trbl'[i], x + 'px')); window.__edges()
-    window.__back = () => { if (s.menu) s.menu = null; else if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close(); else if (s.drill) s.drill = null; else if (s.full) s.full = false; else if (s.back.length) back(); else if (s.page.name !== 'today') go('today'); else return false; return true }
+    window.__back = () => { if (s.menu) s.menu = null; else if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close(); else if (s.drill) s.drill = null; else if (s.sheet) s.sheet = false; else if (s.full) s.full = false; else if (s.back.length) back(); else if (s.page.name !== 'today') go('today'); else return false; return true }
   }
   if (!mobile) invoke('words', {}).then(v => s.words = v).catch(() => {}); listen('words', e => s.words = e.payload.on); listen('away', e => away(e.payload)); listen('shrunk', () => toast(t('mini_yt')))
   s.set = await api('settings'); Object.assign(ui, UI, s.set.ui); if (!s.set.ui?.cast) look({ cast: 1, theme: 'auto' }); if (s.set.ui && !s.set.ui.sky && s.set.ui.snow === false) ui.sky = 'off'; if (!THEMES.includes(ui.theme)) ui.theme = 'auto'; s.world = ui.theme !== 'auto' ? ui.theme : THEMES.includes(localStorage.world) ? localStorage.world : 'field'; if (!s.set.ui?.lang) look({ lang: ui.lang })
-  s.liked = new Set(await api('liked_ids')); refreshLists(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t(e.payload.why === 'file' ? 'passed_file' : 'passed', e.payload.name)));
-  if (!mobile) { api('folders').then(v => s.disk = v).catch(() => {}); listen('folders', e => s.disk = e.payload); listen('drag', e => s.drag = { ...s.drag, ...e.payload, at: performance.now() })
-    listen('dropped', e => { const l = e.payload.map((f, i) => far(i, f.name, f.size)); if (s.page.name === 'sync' && /\.(lrc|txt)$/i.test(l[0].name)) dispatchEvent(new CustomEvent('words-file', { detail: l[0] })); else importFile(l[0]) })
-    listen('opened', e => { const { error, folder, n } = e.payload; if (error) toast(explain(error)); else if (folder) toast(t('fl_open', n), { label: t('fl_keep'), run: async () => { s.disk = await api('add_folder', { path: folder }); go('files') } }) }) }
+  s.liked = new Set(await api('liked_ids')); refreshLists(); loadBest(); state(await api('state')); api('aside').then(x => s.aside = x); listen('aside', e => s.aside = e.payload); listen('preview', e => s.hearing = e.payload); listen('passed', e => toast(t(e.payload.why === 'file' ? 'passed_file' : 'passed', e.payload.name)));
+  api('folders').then(v => s.disk = v).catch(() => {}); listen('folders', e => s.disk = e.payload); listen('found', e => { s.found = e.payload; if (e.payload.asked && !e.payload.allowed) toast(t('fl_no')) })
+  listen('opened', e => { const { error, folder, n } = e.payload; if (error) toast(explain(error)); else if (folder && !mobile) toast(t('fl_open', n), { label: t('fl_keep'), run: async () => { s.disk = await api('add_folder', { path: folder }); go('files') } }) })
+  api('renewal').then(v => { s.renew = v; if (v.was) toast(t('rn_done', v.now)) }).catch(() => {}); listen('renew', e => s.renew = e.payload)
+  if (!mobile) { listen('drag', e => s.drag = { ...s.drag, ...e.payload, at: performance.now() })
+    listen('dropped', e => { const l = e.payload.map((f, i) => far(i, f.name, f.size)); if (s.page.name === 'sync' && /\.(lrc|txt)$/i.test(l[0].name)) dispatchEvent(new CustomEvent('words-file', { detail: l[0] })); else importFile(l[0]) }) }
    listen('local', () => toast(t('local_now')))
   listen('restored', e => toast(!e.payload?.lasting ? t('no_saving') : e.payload.from ? t('restored', new Intl.DateTimeFormat(ui.lang, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(e.payload.from)) : t('restored_new'))); listen('state', e => state(e.payload)); listen('pos', e => tick(e.payload)); listen('score', e => { if (e.payload && e.payload.id === s.now.track?.id) s.score = e.payload })
-  listen('library', async () => { s.liked = new Set(await api('liked_ids')); refreshLists(); s.libRev++ })
+  listen('library', async () => { s.liked = new Set(await api('liked_ids')); refreshLists(); loadBest(); s.libRev++ })
   listen('grown', () => { if (s.page.name !== 'today') s.homeRev++ })
   // Songs arrive faster than a picture is worth drawing, so only the last few are kept for the screen.
   listen('import', e => { const j = s.job, p = e.payload; if (!j || j.done) return; const x = p.track; if (x && j.all?.length < 1000 && !j.all.some(y => y.id === x.id)) j.all.push(x); s.job = { ...j, n: p.n ?? j.n, of: p.of ?? j.of, resting: p.resting, row: x && !j.row.some(y => y.id === x.id) ? [...j.row, x].slice(-9) : j.row } })
   // An address copied inside this window is meant for somebody else.
   const took = l => { for (const x of l) if (own.has(x.id)) api('copied_drop', { id: x.id }); s.copied = l.filter(x => !own.has(x.id)) }; if (!mobile) { api('copied').then(took).catch(() => {}); listen('copied', e => took(e.payload)) }
   listen('account', async e => { s.account = e.payload; s.set = { ...s.set, ...await api('settings') }; if (e.payload.error) toast(explain(e.payload.error)); else if (e.payload.synced) toast(t('im_done', e.payload.synced.liked)) })
-  api('cloud').then(v => s.cloud = v).catch(() => {}); listen('cloud', e => s.cloud = e.payload); listen('settings', async () => s.set = { ...s.set, ...await api('settings') }); listen('handed', e => toast(t('cl_handed', e.payload.name)))
+  api('cloud').then(v => s.cloud = v).catch(() => {}); listen('cloud', e => s.cloud = e.payload); listen('settings', async () => { s.set = { ...s.set, ...await api('settings') }; loadBest() }); listen('handed', e => toast(t('cl_handed', e.payload.name)))
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => s.sysDark = e.matches)
   const size = () => { s.narrow = innerWidth < 760; s.tall = s.narrow || innerHeight > innerWidth * 1.15; s.u = s.tall ? 1 : Math.max(1, Math.min(1.4, innerWidth / 1280, innerHeight / 820)); s.mini = !mobile && innerWidth < 480 && innerHeight < 500 }; addEventListener('resize', size); size()
 }

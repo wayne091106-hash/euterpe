@@ -20,7 +20,9 @@ export function shape(img, film) {
   if (y) return y < .36 ? near(a / (1 - 2 * y)) : a
   const x = pair(run(p, (k, j) => at(k, j), W >> 1, H, false), run(p, (k, j) => at(W - 1 - k, j), W >> 1, H, false), W); const r = a * (1 - 2 * x); return x && x < .36 ? r < .99 ? r : near(r) : a
 }
-/** How much a picture has to grow so that what is really shown fills a box of the shape `b`. */
-export const grow = (a, r, b) => { const w = a > b ? a : b, h = a > b ? 1 : b / a, iw = r < a ? w * r / a : w, ih = r > a ? h * a / r : h; return Math.max(1, b / iw, 1 / ih) * (Math.abs(a - r) > .03 ? 1.012 : 1) }
+/** The shape of the film frame a square sleeve lies in: small thumbnails put that frame between two more bars. */
+export const frame = (img, r) => { const a = img.naturalWidth / img.naturalHeight; if (r > 1.3 || Math.abs(a - 4 / 3) > .02) return a; try { return Math.max(a, shape(img, true)) } catch { return a } }
+/** How much a picture has to grow so that what is really shown fills a box of the shape `b`. The picture has the shape `a`, the frame in it `f`, and what is shown in that `r`. */
+export const grow = (a, r, b, f = a) => { const w = a > b ? a : b, h = a > b ? 1 : b / a, fw = f < a ? w * f / a : w, fh = f > a ? h * a / f : h, iw = r < f ? fw * r / f : fw, ih = r > f ? fh * f / r : fh; return Math.max(1, b / iw, 1 / ih) * (Math.abs(a - r) > .03 ? 1.012 : 1) }
 /** The largest part of a picture that shows no bar and has the shape `b`. */
 export const part = (im, r, b) => { const w = im.naturalWidth, h = im.naturalHeight, a = w / h, cw = (r < a ? h * r : w) * (Math.abs(a - r) > .03 ? .988 : 1), ch = (r > a ? w / r : h) * (Math.abs(a - r) > .03 ? .988 : 1), sw = Math.min(cw, ch * b), sh = Math.min(ch, cw / b); return [(w - sw) / 2, (h - sh) / 2, sw, sh] }

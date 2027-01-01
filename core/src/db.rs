@@ -183,6 +183,8 @@ impl Db {
         let l: Vec<(i64, f32, String)> = { let c = self.c.lock(); let mut s = c.prepare_cached("SELECT at,frac,id FROM plays WHERE at>=?1 AND at<?2 AND frac>=0.5 ORDER BY at")?; let v = s.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?; v };
         let m = self.get(&l.iter().map(|x| x.2.clone()).collect::<Vec<_>>())?; Ok(l.into_iter().filter_map(|(a, f, i)| Some((a, f, m.get(&i)?.clone()))).collect())
     }
+    /// Every time a song was heard to the half.
+    pub fn heard_times(&self) -> Result<Vec<(String, i64)>> { let c = self.reader(); let mut s = c.prepare_cached("SELECT id,at FROM plays WHERE frac>=0.5")?; let v = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?; Ok(v) }
     /// For every local day since `from`: the day, how many songs, and the one heard most. A day turns at four in the morning.
     pub fn calendar(&self, from: i64) -> Result<Vec<(String, u32, String)>> {
         let c = self.c.lock(); let mut s = c.prepare_cached("SELECT d,SUM(n),id FROM (SELECT date((at-14400000)/1000,'unixepoch','localtime') d,id,COUNT(*) n,SUM(frac) f FROM plays WHERE at BETWEEN MAX(?1,1) AND ?2 AND frac>=0.5 GROUP BY 1,2 ORDER BY 1,f) GROUP BY d HAVING MAX(f) ORDER BY d")?;
